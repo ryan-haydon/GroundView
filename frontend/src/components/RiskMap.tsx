@@ -65,6 +65,13 @@ const CRIME_OVERLAY_PROVINCIAL_SOURCE = 'crime-overlay-provincial';
 const CRIME_OVERLAY_PROVINCIAL_FILL_LAYER = 'crime-overlay-provincial-fill';
 const CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER = 'crime-overlay-provincial-outline';
 
+const CRIME_OVERLAY_LAYERS = [
+  CRIME_OVERLAY_PROVINCIAL_FILL_LAYER,
+  CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER,
+  CRIME_OVERLAY_FILL_LAYER,
+  CRIME_OVERLAY_OUTLINE_LAYER,
+];
+
 export function RiskMap({ profile, responder }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -123,10 +130,30 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     return () => resizeObserver.disconnect();
   }, []);
 
+  function hideCrimeOverlay() {
+    const map = mapRef.current;
+    if (!map) return;
+    for (const layerId of CRIME_OVERLAY_LAYERS) {
+      if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', 'none');
+    }
+    setShowCrimeOverlay(false);
+  }
+
+  function hideFloodplains() {
+    const map = mapRef.current;
+    if (!map || !map.getLayer(FLOODPLAIN_WMS_LAYER)) return;
+    map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', 'none');
+    setShowFloodplains(false);
+  }
+
+  // Only one map overlay is ever shown at a time — turning one on replaces
+  // whichever of the other was showing, per explicit request, rather than
+  // letting floodplain shading and crime shading stack on top of each other.
   function toggleFloodplains() {
     const map = mapRef.current;
     if (!map || !map.getLayer(FLOODPLAIN_WMS_LAYER)) return;
     const next = !showFloodplains;
+    if (next) hideCrimeOverlay();
     map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', next ? 'visible' : 'none');
     setShowFloodplains(next);
   }
@@ -140,21 +167,17 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     const map = mapRef.current;
     if (!map) return;
 
-    const allLayers = [
-      CRIME_OVERLAY_PROVINCIAL_FILL_LAYER,
-      CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER,
-      CRIME_OVERLAY_FILL_LAYER,
-      CRIME_OVERLAY_OUTLINE_LAYER,
-    ];
-
     if (crimeOverlayLoadedRef.current) {
       const next = !showCrimeOverlay;
-      for (const layerId of allLayers) {
+      if (next) hideFloodplains();
+      for (const layerId of CRIME_OVERLAY_LAYERS) {
         if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', next ? 'visible' : 'none');
       }
       setShowCrimeOverlay(next);
       return;
     }
+
+    hideFloodplains();
 
     setCrimeOverlayLoading(true);
     setCrimeOverlayError(null);
