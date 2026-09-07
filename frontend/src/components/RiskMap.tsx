@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import type { PropertyRiskProfile } from '../lib/api';
 
@@ -23,20 +23,65 @@ const OSM_RASTER_STYLE: maplibregl.StyleSpecification = {
   layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
 };
 
+// Same dataset as the flood connector (backend/src/connectors/flood.ts), but
+// requested as a WMS map image instead of WFS features — this renders every
+// designated floodplain in the visible map area, not just the one polygon
+// (if any) matching the searched property. {bbox-epsg-3857} is MapLibre's
+// own template token for tile-aligned WMS requests, not something we build
+// by hand. Verified live before wiring this in: GetMap with these params
+// returns a real transparent PNG.
+const FLOODPLAIN_WMS_SOURCE = 'floodplain-wms';
+const FLOODPLAIN_WMS_LAYER = 'floodplain-wms-layer';
+const FLOODPLAIN_WMS_URL =
+  'https://openmaps.gov.bc.ca/geo/pub/WHSE_BASEMAPPING.CWB_FLOODPLAINS_BC_AREA_SVW/ows' +
+  '?service=WMS&version=1.3.0&request=GetMap' +
+  '&layers=pub:WHSE_BASEMAPPING.CWB_FLOODPLAINS_BC_AREA_SVW' +
+  '&styles=&format=image/png&transparent=true' +
+  '&width=256&height=256&crs=EPSG:3857&bbox={bbox-epsg-3857}';
+
 export function RiskMap({ profile }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const [showFloodplains, setShowFloodplains] = useState(false);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    mapRef.current = new maplibregl.Map({
+    const map = new maplibregl.Map({
       container: containerRef.current,
       style: OSM_RASTER_STYLE,
       center: [-123.1, 49.25],
       zoom: 9,
     });
+    mapRef.current = map;
+
+    const addFloodplainLayer = () => {
+      map.addSource(FLOODPLAIN_WMS_SOURCE, {
+        type: 'raster',
+        tiles: [FLOODPLAIN_WMS_URL],
+        tileSize: 256,
+        attribution: '© Province of British Columbia',
+      });
+      map.addLayer({
+        id: FLOODPLAIN_WMS_LAYER,
+        type: 'raster',
+        source: FLOODPLAIN_WMS_SOURCE,
+        paint: { 'raster-opacity': 0.55 },
+        layout: { visibility: 'none' },
+      });
+    };
+
+    if (map.isStyleLoaded()) addFloodplainLayer();
+    else map.once('load', addFloodplainLayer);
   }, []);
+
+  function toggleFloodplains() {
+    const map = mapRef.current;
+    if (!map || !map.getLayer(FLOODPLAIN_WMS_LAYER)) return;
+    const next = !showFloodplains;
+    map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', next ? 'visible' : 'none');
+    setShowFloodplains(next);
+  }
 
   useEffect(() => {
     const map = mapRef.current;
@@ -87,5 +132,22 @@ export function RiskMap({ profile }: RiskMapProps) {
     else map.once('load', applyLayers);
   }, [profile]);
 
-  return <div ref={containerRef} className="h-full w-full" />;
+  return (
+    <div className="relative h-full w-full">
+      <div ref={containerRef} className="h-full w-full" />
+      <button
+        type="button"
+        onClick={toggleFloodplains}
+        className={`absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+          showFloodplains
+            ? 'border-sky-600 bg-sky-600 text-white'
+            : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+        }`}
+        title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above."
+      >
+        <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
+        {showFloodplains ? 'Hide' : 'Show'} floodplains
+      </button>
+    </div>
+  );
 }
