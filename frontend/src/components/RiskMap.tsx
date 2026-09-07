@@ -4,7 +4,9 @@ import { FIRST_RESPONDER_COLORS, type FirstResponderResult, type FirstResponderT
 
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
-  responders?: Partial<Record<FirstResponderType, FirstResponderResult>>;
+  // Only the most recently clicked "nearest ___" result, if any — see
+  // App.tsx's handleFindResponder for why only one is ever kept at a time.
+  responder: { type: FirstResponderType; result: FirstResponderResult } | null;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -42,11 +44,11 @@ const FLOODPLAIN_WMS_URL =
 
 const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANCE'];
 
-export function RiskMap({ profile, responders }: RiskMapProps) {
+export function RiskMap({ profile, responder }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
-  const responderMarkersRef = useRef<Partial<Record<FirstResponderType, maplibregl.Marker>>>({});
+  const responderMarkerRef = useRef<maplibregl.Marker | null>(null);
   const [showFloodplains, setShowFloodplains] = useState(false);
 
   useEffect(() => {
@@ -152,15 +154,18 @@ export function RiskMap({ profile, responders }: RiskMapProps) {
     else map.once('load', applyLayers);
   }, [profile]);
 
-  // Draws a marker + driving-route line per computed "nearest ___" result,
-  // colour-matched to its button in App.tsx. Independent of the effect above
-  // so clicking a responder button doesn't re-fetch or redraw the property's
-  // own flood/marker layers.
+  // Draws a marker + driving-route line for the single most-recently-clicked
+  // "nearest ___" result, colour-matched to its button in App.tsx. Only one
+  // is ever shown: clicking a new (or the same) button replaces whatever was
+  // there before, on purpose — three overlaid routes at once read as
+  // clutter, not comparison, per explicit request. Independent of the effect
+  // above so clicking a responder button doesn't re-fetch or redraw the
+  // property's own flood/marker layers.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const applyResponders = () => {
+    const applyResponder = () => {
       // Each result row adds visible height above the map, shrinking this
       // flex-1 container — but the ResizeObserver above reacts to that
       // asynchronously, and `fitBounds` below needs the map to already know
@@ -171,60 +176,50 @@ export function RiskMap({ profile, responders }: RiskMapProps) {
       // closes that race outright, independent of when the observer fires.
       map.resize();
 
+      responderMarkerRef.current?.remove();
+      responderMarkerRef.current = null;
       for (const type of FIRST_RESPONDER_TYPES) {
-        responderMarkersRef.current[type]?.remove();
-        delete responderMarkersRef.current[type];
-
         const layerId = `responder-route-${type}`;
         if (map.getLayer(layerId)) map.removeLayer(layerId);
         if (map.getSource(layerId)) map.removeSource(layerId);
       }
 
-      const available = FIRST_RESPONDER_TYPES.filter((type) => responders?.[type]?.available) as Array<
-        FirstResponderType
-      >;
-      if (available.length === 0 || !profile) return;
+      if (!profile || !responder || !responder.result.available) return;
+      const { type, result } = responder;
+      const color = FIRST_RESPONDER_COLORS[type];
+
+      responderMarkerRef.current = new maplibregl.Marker({ color })
+        .setLngLat([result.facility.lng, result.facility.lat])
+        .setPopup(new maplibregl.Popup({ offset: 16 }).setText(result.facility.name))
+        .addTo(map);
+
+      const layerId = `responder-route-${type}`;
+      map.addSource(layerId, {
+        type: 'geojson',
+        data: {
+          type: 'Feature',
+          properties: {},
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+          geometry: result.routeGeometry as any,
+        },
+      });
+      map.addLayer({
+        id: layerId,
+        type: 'line',
+        source: layerId,
+        paint: { 'line-color': color, 'line-width': 3, 'line-dasharray': [2, 1] },
+      });
 
       const bounds = new maplibregl.LngLatBounds(
         [profile.geocode.lng, profile.geocode.lat],
         [profile.geocode.lng, profile.geocode.lat],
       );
-
-      for (const type of available) {
-        const result = responders![type]!;
-        if (!result.available) continue;
-        const color = FIRST_RESPONDER_COLORS[type];
-
-        const marker = new maplibregl.Marker({ color })
-          .setLngLat([result.facility.lng, result.facility.lat])
-          .setPopup(new maplibregl.Popup({ offset: 16 }).setText(result.facility.name))
-          .addTo(map);
-        responderMarkersRef.current[type] = marker;
-        bounds.extend([result.facility.lng, result.facility.lat]);
-
-        const layerId = `responder-route-${type}`;
-        map.addSource(layerId, {
-          type: 'geojson',
-          data: {
-            type: 'Feature',
-            properties: {},
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
-            geometry: result.routeGeometry as any,
-          },
-        });
-        map.addLayer({
-          id: layerId,
-          type: 'line',
-          source: layerId,
-          paint: { 'line-color': color, 'line-width': 3, 'line-dasharray': [2, 1] },
-        });
-      }
-
+      bounds.extend([result.facility.lng, result.facility.lat]);
       map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
     };
 
     // REAL BUG, FOUND AND FIXED: this used to gate on
-    // `map.isStyleLoaded() ? applyResponders() : map.once('load', applyResponders)`,
+    // `map.isStyleLoaded() ? applyResponder() : map.once('load', applyResponder)`,
     // copied from the map-initialization effect above where it's correct. It's
     // wrong here: MapLibre's 'load' event fires exactly once per map instance,
     // at initial style load. By the time this effect can ever run, `profile`
@@ -237,9 +232,9 @@ export function RiskMap({ profile, responders }: RiskMapProps) {
     // Station" then "Nearest Fire Hall" only ever showed the police marker —
     // the fire click's effect ran, hit this branch, and its callback never
     // fired. Since the map is guaranteed already loaded by the time
-    // `responders` can be non-empty, this effect can just run directly.
-    applyResponders();
-  }, [responders, profile]);
+    // `responder` can be non-null, this effect can just run directly.
+    applyResponder();
+  }, [responder, profile]);
 
   return (
     <div className="relative h-full w-full">

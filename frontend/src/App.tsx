@@ -301,15 +301,18 @@ export default function App() {
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [responderResults, setResponderResults] = useState<Partial<Record<FirstResponderType, FirstResponderResult>>>(
-    {},
+  // Only one "nearest ___" result is ever shown at a time — see
+  // handleFindResponder. Keyed by type as well as result so the button row
+  // knows which button (if any) the current result belongs to.
+  const [activeResponder, setActiveResponder] = useState<{ type: FirstResponderType; result: FirstResponderResult } | null>(
+    null,
   );
   const [responderLoading, setResponderLoading] = useState<FirstResponderType | null>(null);
 
   async function handleSearch(address: string) {
     setLoading(true);
     setError(null);
-    setResponderResults({});
+    setActiveResponder(null);
     try {
       const result = await fetchPropertyRiskProfile(address);
       setProfile(result);
@@ -321,21 +324,26 @@ export default function App() {
     }
   }
 
+  // Replaces whatever the previous click showed, rather than accumulating —
+  // clicking a second (or the same) button clears the prior marker/route
+  // from the map instead of overlaying it, per explicit request: separate
+  // "nearest ___" results overlaid on the same map read as clutter, not as
+  // useful comparison.
   async function handleFindResponder(type: FirstResponderType) {
     if (!profile) return;
     setResponderLoading(type);
     try {
       const result = await fetchNearestFirstResponder(profile.geocode.lat, profile.geocode.lng, type);
-      setResponderResults((prev) => ({ ...prev, [type]: result }));
+      setActiveResponder({ type, result });
     } catch (err) {
-      setResponderResults((prev) => ({
-        ...prev,
-        [type]: {
+      setActiveResponder({
+        type,
+        result: {
           available: false,
           reason: err instanceof Error ? err.message : 'Request failed',
           source: '',
         },
-      }));
+      });
     } finally {
       setResponderLoading(null);
     }
@@ -377,7 +385,7 @@ export default function App() {
                 key={type}
                 type={type}
                 loading={responderLoading === type}
-                result={responderResults[type]}
+                result={activeResponder?.type === type ? activeResponder.result : undefined}
                 onClick={() => handleFindResponder(type)}
               />
             ))}
@@ -386,7 +394,7 @@ export default function App() {
       )}
 
       <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
-        <RiskMap profile={profile} responders={responderResults} />
+        <RiskMap profile={profile} responder={activeResponder} />
       </div>
     </div>
   );
