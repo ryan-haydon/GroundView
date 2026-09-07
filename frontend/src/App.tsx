@@ -53,8 +53,7 @@ function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
         <span
           className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_HISTORY_STYLES[fireHistory.tier]}`}
         >
-          Fire history: {fireHistory.tier} ({fireHistory.fireCount} fire{fireHistory.fireCount === 1 ? '' : 's'}{' '}
-          within {fireHistory.radiusKm} km since {fireHistory.recordStartYear})
+          Fire History Score: {fireHistory.tier}
         </span>
       }
     >
