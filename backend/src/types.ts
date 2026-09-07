@@ -89,11 +89,7 @@ export type CrimeResult =
 // One polygon per BC Census Metropolitan Area this app has crime data for
 // (the same 7 named in CrimeResult), each carrying its own Crime Severity
 // Index — a province-wide visual companion to the per-property Crime Risk
-// Score badge, not tied to any specific address lookup. Deliberately only
-// covers the 7 CMAs: outside them there's no metro-area-level number to
-// shade with, only the same coarse provincial figure everywhere, which
-// would misrepresent uniform coverage that doesn't exist (same reasoning as
-// FloodResult's studied-areas-only design).
+// Score badge, not tied to any specific address lookup.
 export interface CrimeOverlayFeature {
   cmaName: string;
   severityIndex: number;
@@ -101,8 +97,30 @@ export interface CrimeOverlayFeature {
   geometry: GeoJSONGeometry;
 }
 
+// The rest of BC, shaded with the single province-wide CSI figure — the
+// same fallback number the per-property connector uses outside the 7 CMAs
+// (see CrimeResult.isProvincialFallback). Explicitly labelled as such
+// wherever it's shown: unlike the 7 CMA polygons, this is one coarse number
+// applied uniformly across the whole rest of the province, not a locally
+// measured figure, and collapsing that distinction would misrepresent
+// granularity that doesn't exist in the underlying data (same reasoning as
+// FloodResult's studied-areas-only design). `geometry` is BC's real
+// boundary from StatCan, trimmed to its largest landmasses only (see
+// crimeOverlay.ts) — a rendering simplification, not a data one; the number
+// itself is unaffected by which small islands got dropped from the outline.
+export interface CrimeOverlayProvincial {
+  severityIndex: number;
+  year: number;
+  geometry: GeoJSONGeometry;
+}
+
 export type CrimeOverlayResult =
-  | { available: true; features: CrimeOverlayFeature[]; source: string }
+  | {
+      available: true;
+      features: CrimeOverlayFeature[];
+      provincial: CrimeOverlayProvincial | null;
+      source: string;
+    }
   | { available: false; reason: string; source: string };
 
 export interface PropertyRiskProfile {

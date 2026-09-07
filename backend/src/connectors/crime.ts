@@ -37,7 +37,7 @@ const CMA_PUID_TO_RATE_MEMBER: Record<string, number> = {
   '59935': 38, // Victoria
   '59938': 57, // Nanaimo
 };
-const BC_PROVINCIAL_CSI_MEMBER = 36;
+export const BC_PROVINCIAL_CSI_MEMBER = 36;
 const BC_PROVINCIAL_RATE_MEMBER = 36;
 
 interface CmaMatch {

@@ -128,8 +128,7 @@ export async function fetchNearestFirstResponder(
 }
 
 // One polygon per BC CMA this app has crime data for, independent of any
-// address lookup — feeds the map's "Show crime overlay" toggle. See
-// backend/src/types.ts for why only these 7 (not the whole province).
+// address lookup — feeds the map's "Show crime overlay" toggle.
 export interface CrimeOverlayFeature {
   cmaName: string;
   severityIndex: number;
@@ -137,8 +136,18 @@ export interface CrimeOverlayFeature {
   geometry: GeoJSONGeometry;
 }
 
+// The rest of BC, shaded with the single province-wide CSI figure — a
+// coarse fallback applied uniformly outside the 7 CMAs, not a locally
+// measured number. Always shown as visually and textually distinct from the
+// 7 CMA polygons — see backend/src/types.ts's CrimeOverlayProvincial.
+export interface CrimeOverlayProvincial {
+  severityIndex: number;
+  year: number;
+  geometry: GeoJSONGeometry;
+}
+
 export type CrimeOverlayResult =
-  | { available: true; features: CrimeOverlayFeature[]; source: string }
+  | { available: true; features: CrimeOverlayFeature[]; provincial: CrimeOverlayProvincial | null; source: string }
   | { available: false; reason: string; source: string };
 
 // Same 85/115/160 breakpoints as the property Crime Risk Score badge's
@@ -152,6 +161,17 @@ export const CRIME_OVERLAY_COLORS = {
   elevated: '#fb923c', // orange-400
   high: '#ef4444', // red-500
 };
+
+// The 7 CMAs use a MapLibre `step` expression (one value per feature); the
+// provincial background is a single polygon with one value for the whole
+// shape, so it needs its own colour picked in JS rather than a data-driven
+// map expression.
+export function crimeOverlayColorFor(value: number): string {
+  if (value < CRIME_OVERLAY_THRESHOLDS.moderate) return CRIME_OVERLAY_COLORS.low;
+  if (value < CRIME_OVERLAY_THRESHOLDS.elevated) return CRIME_OVERLAY_COLORS.moderate;
+  if (value < CRIME_OVERLAY_THRESHOLDS.high) return CRIME_OVERLAY_COLORS.elevated;
+  return CRIME_OVERLAY_COLORS.high;
+}
 
 export async function fetchCrimeOverlay(): Promise<CrimeOverlayResult> {
   const res = await fetch('/api/crime-overlay');

@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import {
   CRIME_OVERLAY_COLORS,
   CRIME_OVERLAY_THRESHOLDS,
+  crimeOverlayColorFor,
   fetchCrimeOverlay,
   FIRST_RESPONDER_COLORS,
   type FirstResponderResult,
@@ -55,6 +56,14 @@ const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANC
 const CRIME_OVERLAY_SOURCE = 'crime-overlay';
 const CRIME_OVERLAY_FILL_LAYER = 'crime-overlay-fill';
 const CRIME_OVERLAY_OUTLINE_LAYER = 'crime-overlay-outline';
+
+// The rest-of-BC background, added BEFORE the CMA layers above so it always
+// paints underneath them (they geographically overlap — every CMA sits
+// inside the province). Visually distinct on purpose (lower opacity, dashed
+// outline) so it never reads as the same kind of number as the 7 CMAs.
+const CRIME_OVERLAY_PROVINCIAL_SOURCE = 'crime-overlay-provincial';
+const CRIME_OVERLAY_PROVINCIAL_FILL_LAYER = 'crime-overlay-provincial-fill';
+const CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER = 'crime-overlay-provincial-outline';
 
 export function RiskMap({ profile, responder }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -131,10 +140,18 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     const map = mapRef.current;
     if (!map) return;
 
+    const allLayers = [
+      CRIME_OVERLAY_PROVINCIAL_FILL_LAYER,
+      CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER,
+      CRIME_OVERLAY_FILL_LAYER,
+      CRIME_OVERLAY_OUTLINE_LAYER,
+    ];
+
     if (crimeOverlayLoadedRef.current) {
       const next = !showCrimeOverlay;
-      map.setLayoutProperty(CRIME_OVERLAY_FILL_LAYER, 'visibility', next ? 'visible' : 'none');
-      map.setLayoutProperty(CRIME_OVERLAY_OUTLINE_LAYER, 'visibility', next ? 'visible' : 'none');
+      for (const layerId of allLayers) {
+        if (map.getLayer(layerId)) map.setLayoutProperty(layerId, 'visibility', next ? 'visible' : 'none');
+      }
       setShowCrimeOverlay(next);
       return;
     }
@@ -146,6 +163,61 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
       if (!result.available) {
         setCrimeOverlayError(result.reason);
         return;
+      }
+
+      // Added FIRST so it paints underneath the CMA layers below — every
+      // CMA sits geographically inside the province, so draw order matters.
+      if (result.provincial) {
+        const provincial = result.provincial;
+        map.addSource(CRIME_OVERLAY_PROVINCIAL_SOURCE, {
+          type: 'geojson',
+          data: {
+            type: 'Feature',
+            geometry: provincial.geometry,
+            properties: { severityIndex: provincial.severityIndex, year: provincial.year },
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+          } as any,
+        });
+        map.addLayer({
+          id: CRIME_OVERLAY_PROVINCIAL_FILL_LAYER,
+          type: 'fill',
+          source: CRIME_OVERLAY_PROVINCIAL_SOURCE,
+          // A single static colour, not a data-driven expression — there's
+          // only one value for the whole polygon. Lower opacity than the
+          // CMA layer on purpose: visually distinct from a locally-measured
+          // number, not just legally different — see CrimeOverlayProvincial
+          // in lib/api.ts.
+          paint: { 'fill-color': crimeOverlayColorFor(provincial.severityIndex), 'fill-opacity': 0.22 },
+        });
+        map.addLayer({
+          id: CRIME_OVERLAY_PROVINCIAL_OUTLINE_LAYER,
+          type: 'line',
+          source: CRIME_OVERLAY_PROVINCIAL_SOURCE,
+          paint: { 'line-color': '#78716c', 'line-width': 1, 'line-dasharray': [3, 2] },
+        });
+
+        map.on('mouseenter', CRIME_OVERLAY_PROVINCIAL_FILL_LAYER, () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+        map.on('mouseleave', CRIME_OVERLAY_PROVINCIAL_FILL_LAYER, () => {
+          map.getCanvas().style.cursor = '';
+        });
+        map.on('click', CRIME_OVERLAY_PROVINCIAL_FILL_LAYER, (e) => {
+          const feature = e.features?.[0];
+          if (!feature) return;
+          const { severityIndex, year } = feature.properties as { severityIndex: number; year: number };
+          crimeOverlayPopupRef.current?.remove();
+          crimeOverlayPopupRef.current = new maplibregl.Popup({ offset: 8 })
+            .setLngLat(e.lngLat)
+            .setHTML(
+              `<div style="font:12px system-ui;line-height:1.4;max-width:220px">` +
+                `<strong>British Columbia</strong> (province-wide)<br/>` +
+                `Crime Risk Score: ${severityIndex.toLocaleString()} (${year})<br/>` +
+                `<span style="color:#78716c">This is one province-wide figure applied everywhere outside the 7 shaded metro areas — not measured specifically for this location.</span>` +
+                `</div>`,
+            )
+            .addTo(map);
+        });
       }
 
       const featureCollection = {
@@ -378,7 +450,7 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
               ? 'border-orange-600 bg-orange-600 text-white'
               : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
           }`}
-          title="Shade BC's 7 named metro areas by Crime Severity Index — the same underlying number as the property's Crime Risk Score badge, not tied to any specific address."
+          title="Shade BC by Crime Severity Index — solid colour for the 7 named metro areas with their own number, a lighter dashed-outline background for the rest of the province sharing one province-wide figure. Not tied to any specific address."
         >
           <span
             className="h-2 w-2 rounded-sm"
@@ -413,7 +485,10 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
             <span className="ml-2 h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CRIME_OVERLAY_COLORS.high }} />
             <span className="text-neutral-600">&gt;{CRIME_OVERLAY_THRESHOLDS.high}</span>
           </div>
-          <p className="mt-1 text-neutral-400">Only BC's 7 named metro areas have this figure — click a shaded area for details.</p>
+          <p className="mt-1 text-neutral-400">
+            Solid fill = the 7 named metro areas' own figure. Lighter, dashed-outline background = the single
+            province-wide figure applied everywhere else — not measured locally. Click a shaded area for details.
+          </p>
         </div>
       )}
     </div>
