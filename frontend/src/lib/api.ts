@@ -114,6 +114,19 @@ export async function fetchPropertyRiskProfile(address: string): Promise<Propert
   return res.json();
 }
 
+// Backs the "click a shaded floodplain area for details" map interaction —
+// same FloodResult shape as the property lookup, just for an arbitrary
+// clicked point instead of a geocoded address. The backend strips geometry
+// from this response since the popup only shows name/date/source.
+export async function fetchFloodplainAt(lat: number, lng: number): Promise<FloodResult> {
+  const res = await fetch(`/api/floodplain-at?lat=${lat}&lng=${lng}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
 export async function fetchNearestFirstResponder(
   lat: number,
   lng: number,

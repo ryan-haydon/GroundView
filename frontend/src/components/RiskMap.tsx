@@ -5,6 +5,7 @@ import {
   CRIME_OVERLAY_THRESHOLDS,
   crimeOverlayColorFor,
   fetchCrimeOverlay,
+  fetchFloodplainAt,
   FIRST_RESPONDER_COLORS,
   type FirstResponderResult,
   type FirstResponderType,
@@ -51,6 +52,19 @@ const FLOODPLAIN_WMS_URL =
   '&styles=&format=image/png&transparent=true' +
   '&width=256&height=256&crs=EPSG:3857&bbox={bbox-epsg-3857}';
 
+// The floodplain layer is a raster WMS image (just pixels), not vector
+// features — MapLibre can't query "what's under this click" against a
+// raster the way it can for the crime overlay's GeoJSON layers. Fetching
+// the full ~130-polygon province-wide dataset to make it clickable as a
+// vector layer instead was tested and rejected: unlike the crime overlay's
+// 7 compact CMA shapes, floodplain polygons are long, thin, river-following
+// shapes across the whole province — verified live, the unfiltered dataset
+// is ~8.9MB and doesn't shrink much with generalization the way compact
+// polygons do. So instead, a click (while this layer is showing) fires the
+// same verified point-in-polygon query the property lookup already uses,
+// just for the clicked point — see /api/floodplain-at.
+const FLOODPLAIN_CATALOGUE_URL = 'https://catalogue.data.gov.bc.ca/dataset/mapped-floodplains-in-bc-historical';
+
 const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANCE'];
 
 const CRIME_OVERLAY_SOURCE = 'crime-overlay';
@@ -79,6 +93,11 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
   const responderMarkerRef = useRef<maplibregl.Marker | null>(null);
   const crimeOverlayPopupRef = useRef<maplibregl.Popup | null>(null);
   const crimeOverlayLoadedRef = useRef(false);
+  const floodplainPopupRef = useRef<maplibregl.Popup | null>(null);
+  // Mirrors showFloodplains for the map's click handler below, which is
+  // registered once at map creation — a plain closure over the state value
+  // would go stale after the first toggle.
+  const showFloodplainsRef = useRef(false);
   const [showFloodplains, setShowFloodplains] = useState(false);
   const [showCrimeOverlay, setShowCrimeOverlay] = useState(false);
   const [crimeOverlayLoading, setCrimeOverlayLoading] = useState(false);
@@ -113,6 +132,51 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     if (map.isStyleLoaded()) addFloodplainLayer();
     else map.once('load', addFloodplainLayer);
 
+    // Only meaningful while the floodplain layer is actually showing —
+    // guarded via the ref above rather than by attaching/detaching this
+    // listener on every toggle.
+    map.on('click', async (e) => {
+      if (!showFloodplainsRef.current) return;
+      const { lat, lng } = e.lngLat;
+
+      floodplainPopupRef.current?.remove();
+      floodplainPopupRef.current = new maplibregl.Popup({ offset: 8 })
+        .setLngLat(e.lngLat)
+        .setHTML('<div style="font:12px system-ui">Checking floodplain…</div>')
+        .addTo(map);
+
+      let result;
+      try {
+        result = await fetchFloodplainAt(lat, lng);
+      } catch (err) {
+        floodplainPopupRef.current?.setHTML(
+          `<div style="font:12px system-ui;color:#b91c1c">${err instanceof Error ? err.message : 'Request failed'}</div>`,
+        );
+        return;
+      }
+
+      if (!result.available) {
+        floodplainPopupRef.current?.setHTML(
+          `<div style="font:12px system-ui;line-height:1.4;max-width:200px">` +
+            `No floodplain study on file here.<br/>` +
+            `<a href="${FLOODPLAIN_CATALOGUE_URL}" target="_blank" rel="noopener">View source</a>` +
+            `</div>`,
+        );
+        return;
+      }
+
+      const feature = result.features[0];
+      const name = feature?.floodplainName?.trim() || feature?.featureName || 'unnamed study area';
+      const dateLine = feature?.designationDate ? `Designated: ${feature.designationDate}<br/>` : '';
+      floodplainPopupRef.current?.setHTML(
+        `<div style="font:12px system-ui;line-height:1.4;max-width:220px">` +
+          `<strong>${name}</strong><br/>` +
+          dateLine +
+          `<a href="${FLOODPLAIN_CATALOGUE_URL}" target="_blank" rel="noopener">View source</a>` +
+          `</div>`,
+      );
+    });
+
     // REAL BUG, FOUND AND FIXED: MapLibre sizes its internal canvas once at
     // creation and only re-measures on the window's own resize event — it
     // has no way to know the *container* div changed size for some other
@@ -143,6 +207,7 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     const map = mapRef.current;
     if (!map || !map.getLayer(FLOODPLAIN_WMS_LAYER)) return;
     map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', 'none');
+    showFloodplainsRef.current = false;
     setShowFloodplains(false);
   }
 
@@ -155,6 +220,7 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     const next = !showFloodplains;
     if (next) hideCrimeOverlay();
     map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', next ? 'visible' : 'none');
+    showFloodplainsRef.current = next;
     setShowFloodplains(next);
   }
 
@@ -458,7 +524,7 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
               ? 'border-sky-600 bg-sky-600 text-white'
               : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
           }`}
-          title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above."
+          title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above. Click a shaded area for its name and source."
         >
           <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
           {showFloodplains ? 'Hide' : 'Show'} floodplains
