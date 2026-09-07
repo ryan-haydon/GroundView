@@ -4,6 +4,7 @@ import { InfoTooltip } from './components/InfoTooltip';
 import { RiskMap } from './components/RiskMap';
 import {
   fetchPropertyRiskProfile,
+  type CrimeResult,
   type FireHistoryResult,
   type FireRiskTier,
   type FloodResult,
@@ -154,6 +155,91 @@ function FloodBadge({ flood }: { flood: FloodResult }) {
   );
 }
 
+// StatCan's national baseline is a real anchor (CSI = 100 in 2006); these
+// specific colour cutoffs around it are ours, calibrated against real BC
+// geographies (Victoria ~75, Vancouver ~84, BC ~92, Kamloops ~126) — a
+// display convenience, not an official classification.
+function crimeSeverityStyle(value: number): string {
+  if (value <= 85) return 'bg-neutral-100 text-neutral-700';
+  if (value <= 115) return 'bg-yellow-100 text-yellow-800';
+  if (value <= 160) return 'bg-orange-100 text-orange-800';
+  return 'bg-red-100 text-red-800';
+}
+
+function trendArrow(current: number, prior: number | null): string {
+  if (prior == null) return '';
+  if (current > prior) return '↑';
+  if (current < prior) return '↓';
+  return '→';
+}
+
+function CrimeBadge({ crime }: { crime: CrimeResult }) {
+  if (!crime.available) {
+    return <NotAvailableBadge label="Crime" reason={crime.reason} />;
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span
+          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${crimeSeverityStyle(crime.severityIndex)}`}
+        >
+          Crime Severity Index: {crime.severityIndex.toLocaleString()}
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">What these numbers mean</p>
+      <p className="mb-2.5">
+        The Crime Severity Index (CSI) sounds like a severity-only measure, but it isn't —{' '}
+        <strong className="text-neutral-900">it already reflects frequency</strong>. Statistics Canada's own
+        methodology: count of each offence type × a severity weight, summed and per-capita normalized. National
+        baseline (2006) = 100. More incidents genuinely raise it, they're just weighted by seriousness rather than
+        counted equally. What CSI can still hide: a lot of minor crime and a few severe incidents can land on the
+        same number. The rate below is the plain, unweighted count for exactly that case.
+      </p>
+
+      {crime.isProvincialFallback && (
+        <p className="mb-2.5 rounded-md bg-neutral-50 px-2 py-1.5 text-neutral-600">
+          This address isn't in one of BC's 7 named metro areas in these datasets, so these are the{' '}
+          <strong className="text-neutral-900">province-wide British Columbia figures</strong> — coarser than a
+          metro-area number, shown here because they're the closest real data available.
+        </p>
+      )}
+
+      <div className="mb-2.5 space-y-1.5 rounded-md bg-neutral-50 px-2 py-1.5">
+        <p>
+          <strong className="text-neutral-900">{crime.geographyName}</strong>, {crime.year} — Severity Index:{' '}
+          <strong className="text-neutral-900">{crime.severityIndex.toLocaleString()}</strong>
+          {crime.severityIndexPriorValue != null && (
+            <>
+              {' '}
+              ({trendArrow(crime.severityIndex, crime.severityIndexPriorValue)} from{' '}
+              {crime.severityIndexPriorValue.toLocaleString()})
+            </>
+          )}
+        </p>
+        <p>
+          Raw incident rate: <strong className="text-neutral-900">{crime.ratePer100k.toLocaleString()}</strong> per
+          100,000 population
+          {crime.ratePer100kPriorValue != null && (
+            <>
+              {' '}
+              ({trendArrow(crime.ratePer100k, crime.ratePer100kPriorValue)} from{' '}
+              {crime.ratePer100kPriorValue.toLocaleString()})
+            </>
+          )}
+        </p>
+      </div>
+
+      <p className="text-[11px] text-neutral-400">
+        Metro-area coverage only exists for Vancouver, Victoria, Kelowna, Abbotsford-Mission, Kamloops, Chilliwack,
+        and Nanaimo — everywhere else in BC uses the provincial figures. Source: Statistics Canada, tables 35-10-0026
+        and 35-10-0177.
+      </p>
+    </InfoTooltip>
+  );
+}
+
 export default function App() {
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -178,8 +264,8 @@ export default function App() {
       <header>
         <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
         <p className="text-sm text-neutral-500">
-          Milestone 1 — address to geocode, plus two real connectors: BC floodplain data and historical wildfire
-          frequency/severity.
+          Milestone 1 — address to geocode, plus real connectors: BC floodplain data, historical wildfire
+          frequency/severity, and Statistics Canada's Crime Severity Index.
         </p>
       </header>
 
@@ -195,6 +281,7 @@ export default function App() {
           <div className="mt-1 flex flex-wrap gap-2">
             <FloodBadge flood={profile.flood} />
             <FireHistoryBadge fireHistory={profile.fireHistory} />
+            <CrimeBadge crime={profile.crime} />
           </div>
         </div>
       )}

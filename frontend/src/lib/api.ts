@@ -45,11 +45,30 @@ export type FireHistoryResult =
     }
   | { available: false; reason: string; source: string };
 
+// Two real Statistics Canada statistics, not one number covering both angles
+// — see backend/src/types.ts for why. severityIndex (national 2006
+// baseline = 100) already blends frequency and severity; ratePer100k is the
+// plain, unweighted incident rate for when that blend alone isn't enough.
+export type CrimeResult =
+  | {
+      available: true;
+      severityIndex: number;
+      severityIndexPriorValue: number | null;
+      ratePer100k: number;
+      ratePer100kPriorValue: number | null;
+      year: number;
+      geographyName: string;
+      isProvincialFallback: boolean;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
+  crime: CrimeResult;
 }
 
 export async function fetchPropertyRiskProfile(address: string): Promise<PropertyRiskProfile> {

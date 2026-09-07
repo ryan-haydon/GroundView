@@ -56,9 +56,40 @@ export type FireHistoryResult =
     }
   | { available: false; reason: string; source: string };
 
+// Two real Statistics Canada statistics, not one number pretending to cover
+// both angles. `severityIndex` (table 35-10-0026) is, despite the name,
+// already "a weighted volume measure of crime" per StatCan's own methodology
+// docs — count of each offence type × a severity weight, summed and
+// per-capita normalized (national 2006 baseline = 100). It already reflects
+// frequency, just blended with severity into one number. `ratePer100k`
+// (table 35-10-0177, "Total, all violations") is the plain, unweighted
+// incident rate — for when the blended figure alone isn't enough to tell
+// "lots of minor crime" apart from "a few severe incidents." Only 7 Census
+// Metropolitan Areas exist as named geographies in these tables for BC; an
+// address outside all of them falls back to the province-wide figures —
+// `isProvincialFallback` says when that happened, since a whole-province
+// average is much coarser than a metro-area one and the UI needs to say so,
+// not blend them. `available: false` means the query itself failed, not "no
+// data" — unlike flood, there's always a real number to fall back to for
+// anywhere in BC.
+export type CrimeResult =
+  | {
+      available: true;
+      severityIndex: number;
+      severityIndexPriorValue: number | null;
+      ratePer100k: number;
+      ratePer100kPriorValue: number | null;
+      year: number;
+      geographyName: string;
+      isProvincialFallback: boolean;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
+  crime: CrimeResult;
 }

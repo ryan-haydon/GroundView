@@ -17,6 +17,30 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * The Geolocator's "locate" candidates for a street address are NOT sorted
+ * by relevance to the query — verified live with a real, existing address:
+ * querying "38054 Third Avenue, Squamish, British Columbia" returned "Third
+ * Avenue, Squamish, British Columbia" as the correct candidate, but buried
+ * third in the array, behind "Hemlock Avenue, Squamish" (an unrelated
+ * street) which the old first-non-intersection-result logic picked instead.
+ * Extracts the street name (and locality, if given) from the query and
+ * prefers a candidate whose own name matches on both, falling back to a
+ * street-only match, then to the previous "first result" behaviour for
+ * addresses with no exact match in the data at all.
+ */
+function extractQueryStreetAndLocality(address: string): { street: string; locality: string | null } {
+  const parts = address.split(',').map((p) => p.trim());
+  const street = (parts[0] ?? '').replace(/^\d+[a-zA-Z]?\s+/, '').trim().toLowerCase();
+  const locality = parts.length > 1 ? parts[1].toLowerCase() : null;
+  return { street, locality };
+}
+
+function candidateStreetAndLocality(name: string): { street: string; locality: string | null } {
+  const parts = name.split(',').map((p) => p.trim());
+  return { street: (parts[0] ?? '').toLowerCase(), locality: parts.length > 1 ? parts[1].toLowerCase() : null };
+}
+
 async function queryGeolocator(address: string): Promise<RawGeolocatorResult[]> {
   const url = new URL(GEOLOCATOR_BASE);
   url.searchParams.set('q', address);
@@ -72,11 +96,29 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
     throw new Error(`No geocoding match for "${address}" after 3 attempts`);
   }
 
-  // The API returns candidates unranked for our purposes. Prefer a street-level
+  // The API returns candidates unranked for our purposes — see
+  // extractQueryStreetAndLocality's comment above. Prefer a street-level
   // "locate" hit over an intersection or a coarse place-name match, since the
-  // whole point is resolving to one real parcel, not a neighbourhood centroid.
+  // whole point is resolving to one real parcel, not a neighbourhood centroid;
+  // among those, prefer one whose own street name (and locality, if the query
+  // gave one) actually matches what was searched for.
+  const locateCandidates = results.filter((r) => r.key === 'locate' && r.category !== 'Intersection');
+  const { street: queryStreet, locality: queryLocality } = extractQueryStreetAndLocality(address);
+
+  const exactStreetAndLocality = queryStreet
+    ? locateCandidates.find((r) => {
+        const c = candidateStreetAndLocality(r.name);
+        return c.street === queryStreet && (!queryLocality || c.locality === queryLocality);
+      })
+    : undefined;
+  const exactStreetOnly = queryStreet
+    ? locateCandidates.find((r) => candidateStreetAndLocality(r.name).street === queryStreet)
+    : undefined;
+
   const best =
-    results.find((r) => r.key === 'locate' && r.category !== 'Intersection') ??
+    exactStreetAndLocality ??
+    exactStreetOnly ??
+    locateCandidates[0] ??
     results.find((r) => r.key === 'locate') ??
     results[0];
 
