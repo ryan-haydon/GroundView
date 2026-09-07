@@ -7,7 +7,7 @@ This is milestone 1 of the MVP: prove the hardest part (real government connecto
 ## What's here
 
 - **`backend/`** — Node + TypeScript + Express API.
-  - `GET /api/property?address=...` → geocodes the address (NRCan Geolocator API), then fans out in parallel to BC's floodplain dataset, a historical fire frequency/severity score from the National Fire Database, and Statistics Canada's Crime Severity Index.
+  - `GET /api/property?address=...` → geocodes the address (NRCan Geolocator API), then fans out in parallel to BC's floodplain dataset, a historical fire frequency/severity score from the National Fire Database, Statistics Canada's Crime Severity Index, and zoning from whichever of 6 BC municipalities the address falls in.
   - `GET /api/autocomplete?q=...` → address typeahead suggestions (Photon), independent of the geocoder above.
   - `GET /api/nearest-responder?lat=...&lng=...&type=POLICE|FIRE|AMBULANCE` → nearest BC first-responder facility of that type (straight-line, against a bundled ~1,054-row GeoBC dataset) plus a real driving route to it (OSRM). Separate from `/property` on purpose — see below.
   - `GET /api/crime-overlay` → all 7 BC CMAs this app has crime data for, as GeoJSON polygons each carrying their own Crime Severity Index, plus a background polygon for the rest of BC shaded with the single province-wide figure — independent of any address lookup, feeds the map's "Show crime overlay" toggle. Cached in memory for an hour since CSI only updates ~yearly.
@@ -19,6 +19,7 @@ This is milestone 1 of the MVP: prove the hardest part (real government connecto
   - Three "Emergency response distance" buttons — Nearest Police Station, Nearest Fire Hall, Nearest Ambulance — fetch on click (not bundled into the initial lookup) and draw a colour-matched marker + driving route on the map for whichever ones have been clicked, alongside driving km/minutes and straight-line km.
   - Hovering any badge shows a styled card (`InfoTooltip.tsx`, not the browser's native `title` tooltip) explaining the methodology — same pattern across flood, fire history, and crime, kept in sync by hand with the actual thresholds/logic in each connector.
   - The flood badge is compact ("Flood Plain: Yes/No"). The "No" state keeps a visually distinct dashed/muted style and its hover card spells out that "No" means *no study on file*, not confirmed flood-free — the badge text alone can't carry that distinction, so the card has to.
+  - A "Zoning: {code}" badge shows the real zone code (and, where the source provides one, a plain-language classification) from whichever of Vancouver, Surrey, Burnaby, Richmond, Coquitlam, or Abbotsford the property falls in — N/A everywhere else, honestly, rather than guessing.
 
 All connectors are **free and keyless** — no API keys, no `.env` file needed for this milestone.
 
@@ -33,8 +34,28 @@ All connectors are **free and keyless** — no API keys, no `.env` file needed f
 | Crime | `geo.statcan.gc.ca` (CMA boundary lookup) + `www150.statcan.gc.ca/t1/wds` (data) | Two real services chained: an Esri REST point-in-polygon query against StatCan's own CMA boundary layer to find which metro area (if any) a point falls in, then StatCan's Web Data Service to fetch two of that geography's statistics — Crime Severity Index (table 35-10-0026) and the raw incident rate (table 35-10-0177). See below for why both exist. |
 | Nearest first responder | `backend/data/first-responders.csv` (GeoBC, bundled) + `https://router.project-osrm.org` (routing) | "Nearest" is decided locally (haversine against the bundled 1,054-row dataset) — no external call needed for that part. A real driving route/time is then fetched from OSRM's public demo routing instance for just the one winning candidate. |
 | Crime overlay | Same StatCan services as the Crime badge, fetched for all 7 CMAs at once with geometry instead of one at a time via point-in-polygon, plus StatCan's provincial boundary layer (`MapServer/0`) for the rest of BC | Server-side geometry generalization (Esri's `maxAllowableOffset`) shrinks the 7-CMA response from ~1.4MB to ~57KB — a province-scale visual doesn't need survey-precision boundaries. See below for two real bugs found batching the StatCan calls for all 7 at once, and why BC's own boundary needed a different fix. |
+| Zoning | 6 separate municipal GIS services — see below | Each city runs its own zoning bylaw and its own GIS system; there's no single provincial zoning source. Which one to query is decided from the geocoder's own city name, not attempted against all 6. |
 
 **Two real bugs found and fixed batching the crime overlay's 7 StatCan lookups** (one call per CMA would work but is unfriendly to a free public API — see the "why separate endpoint" note below for the same reasoning applied elsewhere in this app): (1) firing all 7 as concurrent `Promise.all` calls got an HTTP `430` from StatCan's WDS every time, confirmed reproducible — fixed by batching into a single pair of WDS calls (its request bodies are arrays specifically to support this). (2) Naively matching the batched response back to each CMA **by array index** silently produced wrong values for every CMA except whichever happened to sort first — confirmed live: WDS does not preserve request order once enough items are batched (sent member IDs `[48, 54, 55, 39, 37, 38, 56]`, got back re-sorted ascending as `[37, 38, 39, 48, 54, 55, 56]`). An earlier 3-item test happened to already be in ascending order, which is why this looked order-preserving until tested at the real scale. Fixed by matching each result back to its request using the `coordinate`/`vectorId` fields WDS echoes in every response object, never by position. See the comment block in `backend/src/connectors/crime.ts`'s `fetchSeriesBatch`.
+
+**Zoning is scoped to 6 municipalities, each queried through its own real service, verified live one by one:**
+
+| Municipality | Service | Zone code returned live | Description text? |
+|---|---|---|---|
+| Vancouver | `opendata.vancouver.ca`, v2.1 explore API, real `intersects()` spatial predicate | `DD` | Yes — "Comprehensive Development" |
+| Surrey | Self-hosted ArcGIS Server (`gisservices.surrey.ca`) | `R3` | Yes — "Urban Residential Zone" |
+| Burnaby | Self-hosted ArcGIS Server (`gis.burnaby.ca`) | `R1` | No — code only |
+| Richmond | The exact service behind the city's own public "Richmond Interactive Map" tool | `ZC47` | No — code only |
+| Coquitlam | Self-hosted ArcGIS Server (`geodata.coquitlam.ca`) | `P-1` | No — code only |
+| Abbotsford | ArcGIS Online hosted feature layer | `C7` | No — code only |
+
+Zone codes are shown exactly as each city's own system returns them — never mapped against a hand-built "code → plain English" table, since a wrong guess at what `RM-1` or `ZC47` means in one particular bylaw would be worse than just showing the real code. Where a source already returns real classification text (Vancouver, Surrey), that's shown too.
+
+**Vancouver's connector deliberately uses the newer v2.1 `intersects()` API, not the simpler v1 `geofilter.distance` this dataset also supports** — tested `geofilter.distance` first and rejected it: it's a "within N metres of the polygon" match, not true point-in-polygon, the same class of false-positive risk the flood connector's original `bbox` bug had near a boundary. `intersects()` is a real spatial predicate.
+
+**Richmond's zoning service requires a same-origin `Referer` header, confirmed live** — it sits behind the city's own reverse proxy (`/DotNet/proxy.ashx?<target URL>`, the target passed as a literal unencoded querystring, not a normal parameter), which returns a 403 without one. This isn't bypassing access control: it's the exact public, unauthenticated endpoint the city's own "Richmond Interactive Map" tool calls for every visitor's zoning lookup, called directly instead of through their UI. Found by loading the real RIM tool in a browser and reading its actual network requests, after guessing plausible REST paths by hand went nowhere — Richmond's map app is a self-hosted ArcGIS Server behind a proxy, not a standard discoverable REST services directory the way Surrey/Burnaby/Coquitlam are.
+
+**Two real municipality-name collisions guarded against explicitly:** North Vancouver and West Vancouver are their own separate cities with their own separate zoning bylaws, not part of the City of Vancouver — an address matcher checking only "does the geocoded name contain 'Vancouver'" would incorrectly query Vancouver's zoning service for them. Same for Port Coquitlam vs. Coquitlam. Both are excluded explicitly in `zoning.ts` rather than trusted to fail safely.
 
 **Why the floodplain map layer is still a raster WMS image, not a clickable vector overlay like the crime one:** it was tried. The crime overlay's "fetch everything once, render as real GeoJSON features" approach works because its 7 CMA shapes are compact and generalize well; floodplain polygons are the opposite — long, thin, river-following shapes scattered across the whole province. Fetching BC's full ~130-polygon floodplain dataset unfiltered came back at ~8.9MB, and unlike the crime overlay's CMAs, that's not a shape that generalization fixes (checked). Instead, clicking a shaded floodplain area fires a live, on-demand point-in-polygon query (`GET /api/floodplain-at`) reusing the exact same verified `checkFloodplain` connector as the property lookup — one small request per click instead of one large one up front.
 
@@ -84,9 +105,9 @@ Open the frontend URL, the address field is pre-filled with the design brief's r
 Per the design brief's build plan, in rough order:
 
 1. ~~A static wildfire-hazard-potential layer to pair with CWFIS.~~ Done — see fire history above.
-2. **Real role screens.** This milestone is a bare proof, not the Agent/Homeowner UI from the brief — school catchment, crime density, zoning, walkability, comps are all still just mockup content.
-3. **The N/A and "No Zoning Data Available" states** from the brief aren't fully wired here — this milestone only demonstrates the flood/fire-history N/A cases, inline in the results card rather than as the dashed `.na-pill` treatment designed in the brief.
-4. **Zoning connectors**, scoped to the six municipalities (Vancouver, Surrey, Burnaby, Richmond, Coquitlam, Abbotsford) — not started.
+2. ~~Zoning connectors, scoped to the six municipalities.~~ Done — see zoning above.
+3. **Real role screens.** This milestone is a bare proof, not the Agent/Homeowner UI from the brief — school catchment, walkability, comps are all still just mockup content.
+4. **The N/A and "No Zoning Data Available" states** from the brief aren't fully wired here — this milestone demonstrates the N/A cases inline in the results card rather than as the dashed `.na-pill` treatment designed in the brief.
 5. **A fallback geocoder**, given the reliability gap noted above.
 6. Everything in the brief's "Deferred to a later phase" section (Underwriter, Municipal, portfolio/radius) — intentionally still out of scope.
 

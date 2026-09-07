@@ -13,6 +13,7 @@ import {
   type FirstResponderType,
   type FloodResult,
   type PropertyRiskProfile,
+  type ZoningResult,
 } from './lib/api';
 
 // This scale is ours, not an official one — see fireHistory.ts for the
@@ -244,6 +245,42 @@ function CrimeBadge({ crime }: { crime: CrimeResult }) {
   );
 }
 
+function ZoningBadge({ zoning }: { zoning: ZoningResult }) {
+  if (!zoning.available) {
+    return <NotAvailableBadge label="Zoning" reason={zoning.reason} />;
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800">
+          Zoning: {zoning.zoneCode}
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">What this means</p>
+      <p className="mb-2.5">
+        Zoning is set by each municipality's own bylaw, not a provincial standard — this comes directly from{' '}
+        <strong className="text-neutral-900">{zoning.municipality}'s</strong> own GIS system, not a hand-built code
+        lookup. Some cities publish a plain-language classification alongside the code; others only expose the code
+        itself.
+      </p>
+
+      <div className="mb-2.5 rounded-md bg-sky-50 px-2 py-1.5">
+        <p>
+          <strong className="text-neutral-900">{zoning.zoneCode}</strong>
+          {zoning.zoneDescription && <> — {zoning.zoneDescription}</>}
+        </p>
+      </div>
+
+      <p className="text-[11px] text-neutral-400">
+        Currently covers 6 BC municipalities only: Vancouver, Surrey, Burnaby, Richmond, Coquitlam, and Abbotsford —
+        each with its own zoning bylaw. Source: {zoning.source}.
+      </p>
+    </InfoTooltip>
+  );
+}
+
 // A property's own risk badges come from BC/federal sources; these three
 // come from a different, on-demand dataset (BC First Responders, GeoBC) —
 // see FirstResponderResult in lib/api.ts for why they're fetched per click
@@ -372,6 +409,7 @@ export default function App() {
             <FloodBadge flood={profile.flood} />
             <FireHistoryBadge fireHistory={profile.fireHistory} />
             <CrimeBadge crime={profile.crime} />
+            <ZoningBadge zoning={profile.zoning} />
           </div>
         </div>
       )}

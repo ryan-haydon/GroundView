@@ -123,12 +123,34 @@ export type CrimeOverlayResult =
     }
   | { available: false; reason: string; source: string };
 
+// Scoped to 6 municipalities' own open-data GIS services (Vancouver,
+// Surrey, Burnaby, Richmond, Coquitlam, Abbotsford) — each city runs its own
+// zoning bylaw and its own GIS system, so there's no single provincial
+// zoning dataset the way there is for flood or crime. `zoneDescription` is
+// only ever a REAL descriptive classification the source itself returns
+// (Vancouver and Surrey both do; Burnaby, Richmond, Coquitlam, and
+// Abbotsford only expose the bare code) — never guessed or looked up
+// against a hand-built code table, since a wrong mapping here is worse than
+// no mapping. `available: false` covers both "outside all 6 municipalities"
+// and "this municipality's service failed" — the `reason` string always
+// says which.
+export type ZoningResult =
+  | {
+      available: true;
+      municipality: string;
+      zoneCode: string;
+      zoneDescription: string | null;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
   crime: CrimeResult;
+  zoning: ZoningResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

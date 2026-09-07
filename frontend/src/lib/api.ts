@@ -63,12 +63,23 @@ export type CrimeResult =
     }
   | { available: false; reason: string; source: string };
 
+// Scoped to 6 municipalities' own open-data GIS services — each city runs
+// its own zoning bylaw and its own GIS system, so there's no single
+// province-wide zoning source the way there is for flood or crime.
+// `zoneDescription` is only ever a real descriptive classification the
+// source itself returns (Vancouver and Surrey do; the other 4 only expose a
+// bare code) — never guessed against a hand-built code table.
+export type ZoningResult =
+  | { available: true; municipality: string; zoneCode: string; zoneDescription: string | null; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
   crime: CrimeResult;
+  zoning: ZoningResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';
