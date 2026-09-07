@@ -1,7 +1,12 @@
 import { useState } from 'react';
 import { AddressSearch } from './components/AddressSearch';
 import { RiskMap } from './components/RiskMap';
-import { fetchPropertyRiskProfile, type FireDangerClass, type PropertyRiskProfile } from './lib/api';
+import {
+  fetchPropertyRiskProfile,
+  type FireDangerClass,
+  type FireRiskTier,
+  type PropertyRiskProfile,
+} from './lib/api';
 
 // Colors match CWFIS's own published legend for this layer, not an invented scale.
 const FIRE_DANGER_STYLES: Record<FireDangerClass, string> = {
@@ -10,6 +15,15 @@ const FIRE_DANGER_STYLES: Record<FireDangerClass, string> = {
   High: 'bg-yellow-100 text-yellow-800',
   'Very High': 'bg-orange-100 text-orange-800',
   Extreme: 'bg-red-100 text-red-800',
+};
+
+// This scale is ours, not an official one — see fireHistory.ts for the
+// hand-set, empirically-checked-but-not-calibrated thresholds behind it.
+const FIRE_HISTORY_STYLES: Record<FireRiskTier, string> = {
+  Low: 'bg-neutral-100 text-neutral-700',
+  Moderate: 'bg-yellow-100 text-yellow-800',
+  Elevated: 'bg-orange-100 text-orange-800',
+  High: 'bg-red-100 text-red-800',
 };
 
 function NotAvailableBadge({ label, reason }: { label: string; reason: string }) {
@@ -70,11 +84,24 @@ export default function App() {
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_DANGER_STYLES[profile.wildfire.dangerClass]}`}
               >
-                Fire danger: {profile.wildfire.dangerClass} — as of{' '}
+                Today's fire danger: {profile.wildfire.dangerClass} — as of{' '}
                 {new Date(profile.wildfire.asOf).toLocaleDateString('en-CA')}
               </span>
             ) : (
               <NotAvailableBadge label="Fire danger" reason={profile.wildfire.reason} />
+            )}
+
+            {profile.fireHistory.available ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_HISTORY_STYLES[profile.fireHistory.tier]}`}
+                title={`${profile.fireHistory.fireCount} recorded fire(s) within ${profile.fireHistory.radiusKm} km since ${profile.fireHistory.recordStartYear} · ${profile.fireHistory.totalHectares.toLocaleString()} ha total`}
+              >
+                Fire history: {profile.fireHistory.tier} ({profile.fireHistory.fireCount} fire
+                {profile.fireHistory.fireCount === 1 ? '' : 's'} within {profile.fireHistory.radiusKm} km since{' '}
+                {profile.fireHistory.recordStartYear})
+              </span>
+            ) : (
+              <NotAvailableBadge label="Fire history" reason={profile.fireHistory.reason} />
             )}
           </div>
         </div>

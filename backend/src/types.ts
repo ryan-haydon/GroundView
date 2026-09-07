@@ -42,9 +42,34 @@ export type WildfireResult =
   | { available: true; dangerClass: FireDangerClass; asOf: string; source: string }
   | { available: false; reason: string; source: string };
 
+export type FireRiskTier = 'Low' | 'Moderate' | 'Elevated' | 'High';
+
+// A static, historical companion to the daily WildfireResult above — this is
+// what actually answers "has this area burned before," not "what's the
+// weather forecast today." Always `available: true` on a successful query,
+// even with fireCount 0: the National Fire Database attempts nationwide
+// historical coverage (unlike the flood dataset's studied-areas-only
+// design), so "no recorded fires nearby" is itself a real, meaningful
+// result — not a coverage gap. `available: false` here means the query
+// itself failed, not "no data."
+export type FireHistoryResult =
+  | {
+      available: true;
+      fireCount: number;
+      totalHectares: number;
+      annualizedHaPerYear: number;
+      tier: FireRiskTier;
+      recordStartYear: number;
+      mostRecentYear: number | null;
+      radiusKm: number;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
   wildfire: WildfireResult;
+  fireHistory: FireHistoryResult;
 }
