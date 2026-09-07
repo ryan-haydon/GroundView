@@ -19,6 +19,7 @@ propertyRouter.get('/property', async (req, res) => {
     const geocode = await geocodeAddress(address);
     // Independent connectors, fan out in parallel — this is the pattern the
     // rest of the free-tier sources should follow as they're added.
+    // Walkability is NOT here — see routes/walkability.ts for why.
     const [flood, fireHistory, crime, zoning] = await Promise.all([
       checkFloodplain(geocode.lat, geocode.lng),
       checkFireHistory(geocode.lat, geocode.lng),

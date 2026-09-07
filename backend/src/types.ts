@@ -144,6 +144,31 @@ export type ZoningResult =
     }
   | { available: false; reason: string; source: string };
 
+// Our own index, computed from OpenStreetMap — deliberately NOT the Walk
+// Score product (that API is free only for personal, non-commercial use;
+// this is our own methodology on data that's actually open). Two real OSM
+// signals within a fixed radius of the point: real street-to-street
+// intersection density, and nearby-amenity count (shops, food, pharmacies,
+// banks, parks, transit stops). `available: false` here means the query
+// itself failed (Overpass is a shared public service, same reliability
+// caveat as Photon/OSRM elsewhere in this app) — there's no "outside
+// coverage" case the way there is for flood or zoning, since OSM has at
+// least some road/amenity data everywhere in populated BC. NOT part of
+// PropertyRiskProfile — fetched separately via GET /api/walkability, since
+// it depends on Overpass, a shared public service that's meaningfully
+// slower and less reliable than every other connector in this app (see
+// routes/walkability.ts for why this can't gate the main property lookup).
+export type WalkabilityResult =
+  | {
+      available: true;
+      score: number;
+      intersectionCount: number;
+      amenityCount: number;
+      radiusM: number;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;

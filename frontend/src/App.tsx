@@ -5,6 +5,7 @@ import { RiskMap } from './components/RiskMap';
 import {
   fetchNearestFirstResponder,
   fetchPropertyRiskProfile,
+  fetchWalkability,
   FIRST_RESPONDER_COLORS,
   type CrimeResult,
   type FireHistoryResult,
@@ -13,6 +14,7 @@ import {
   type FirstResponderType,
   type FloodResult,
   type PropertyRiskProfile,
+  type WalkabilityResult,
   type ZoningResult,
 } from './lib/api';
 
@@ -412,13 +414,41 @@ function DisclosureRow({
   );
 }
 
+// Shared between the Agent view's Zoning & Development panel and (via a
+// dedicated insight card) the Homeowner view — same underlying
+// WalkabilityResult, matching the design brief's placement of "Walkability
+// Index" as one more kv line under zoning for the agent, and its own tile
+// for the homeowner.
+function WalkabilityRow({ walkability, loading }: { walkability: WalkabilityResult | null; loading: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1.5">
+      <span className="text-neutral-400">Walkability Index</span>
+      {loading || !walkability ? (
+        <span className="text-right text-[11px] text-neutral-400">Checking…</span>
+      ) : walkability.available ? (
+        <span className="text-right font-mono text-neutral-800">{walkability.score} / 100</span>
+      ) : (
+        <NaPill text="N/A" />
+      )}
+    </div>
+  );
+}
+
 // Agent-specific layout: a disclosure-relevant reading of the same
 // flood/fire data every role sees, plus zoning. Comps deliberately show as
 // an explicit placeholder, not fabricated numbers — MLS®-sourced comps are
 // a real, licensed paid connector in the design brief's data model that
 // this build doesn't implement, and a wrong guess here is worse than an
 // honest "not built."
-function AgentPanel({ profile }: { profile: PropertyRiskProfile }) {
+function AgentPanel({
+  profile,
+  walkability,
+  walkabilityLoading,
+}: {
+  profile: PropertyRiskProfile;
+  walkability: WalkabilityResult | null;
+  walkabilityLoading: boolean;
+}) {
   const fire = profile.fireHistory;
   const flood = profile.flood;
   const zoning = profile.zoning;
@@ -467,6 +497,7 @@ function AgentPanel({ profile }: { profile: PropertyRiskProfile }) {
                   {zoning.zoneDescription && ` — ${zoning.zoneDescription}`}
                 </span>
               </div>
+              <WalkabilityRow walkability={walkability} loading={walkabilityLoading} />
               <p className="pt-1.5 text-[11px] leading-snug text-neutral-400">
                 BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
                 eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
@@ -515,6 +546,16 @@ function insightToneFromCrimeScore(value: number): InsightTone {
   return 'elevated';
 }
 
+// Inverted direction from the hazard cards: for walkability, HIGHER is
+// better, so a high score maps to the "low concern" (green) tone and a low
+// score to "elevated concern" (red) — same 3-colour vocabulary, opposite
+// end of the scale carries the good news.
+function insightToneFromWalkabilityScore(score: number): InsightTone {
+  if (score >= 70) return 'low';
+  if (score >= 40) return 'moderate';
+  return 'elevated';
+}
+
 function InsightCard({ label, value, tone, note }: { label: string; value: string; tone: InsightTone; note: string }) {
   const styles = INSIGHT_TONE_STYLES[tone];
   return (
@@ -536,14 +577,34 @@ function UnavailableInsightCard({ label, reason }: { label: string; reason: stri
   );
 }
 
+// Distinct from UnavailableInsightCard (which means "the query failed or
+// there's no coverage") — this means "still waiting," specifically for
+// walkability, which fetches separately and can take 15-30+ seconds on a
+// slow Overpass day (see fetchWalkability in lib/api.ts).
+function LoadingInsightCard({ label }: { label: string }) {
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5">
+      <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
+      <p className="text-[11px] text-neutral-400">Checking…</p>
+    </div>
+  );
+}
+
 // Homeowner-specific layout: bigger, plain-language insight cards instead
 // of the agent view's compact badge row — matching the brief's explicit
 // homeowner treatment. No zoning here (matches the brief; zoning is an
-// agent/investor concern), and no valuation/walkability/earthquake cards —
-// those need connectors this build doesn't have, and a placeholder number
-// for a home's value would be a materially worse kind of guess than an
-// omitted card.
-function HomeownerPanel({ profile }: { profile: PropertyRiskProfile }) {
+// agent/investor concern), and no valuation/earthquake cards — those need
+// connectors this build doesn't have, and a placeholder number for a home's
+// value would be a materially worse kind of guess than an omitted card.
+function HomeownerPanel({
+  profile,
+  walkability,
+  walkabilityLoading,
+}: {
+  profile: PropertyRiskProfile;
+  walkability: WalkabilityResult | null;
+  walkabilityLoading: boolean;
+}) {
   const fire = profile.fireHistory;
   const flood = profile.flood;
   const crime = profile.crime;
@@ -551,7 +612,7 @@ function HomeownerPanel({ profile }: { profile: PropertyRiskProfile }) {
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {fire.available ? (
           <InsightCard
             label="Wildfire"
@@ -583,6 +644,19 @@ function HomeownerPanel({ profile }: { profile: PropertyRiskProfile }) {
           />
         ) : (
           <UnavailableInsightCard label="Crime" reason={crime.reason} />
+        )}
+
+        {walkabilityLoading || !walkability ? (
+          <LoadingInsightCard label="Walkability" />
+        ) : walkability.available ? (
+          <InsightCard
+            label="Walkability"
+            value={`${walkability.score} / 100`}
+            tone={insightToneFromWalkabilityScore(walkability.score)}
+            note={`${walkability.intersectionCount} intersections, ${walkability.amenityCount} nearby amenities within ${walkability.radiusM}m. Our own index, not Walk Score.`}
+          />
+        ) : (
+          <UnavailableInsightCard label="Walkability" reason={walkability.reason} />
         )}
       </div>
 
@@ -663,18 +737,37 @@ export default function App() {
     null,
   );
   const [responderLoading, setResponderLoading] = useState<FirstResponderType | null>(null);
+  // Fetched separately from the main profile, not awaited before it renders
+  // — see fetchWalkability in lib/api.ts for why (Overpass can take
+  // 15-30+ seconds on a bad day, and shouldn't gate every other connector).
+  const [walkability, setWalkability] = useState<WalkabilityResult | null>(null);
+  const [walkabilityLoading, setWalkabilityLoading] = useState(false);
 
   async function handleSearch(address: string) {
     setLoading(true);
     setError(null);
     setActiveResponder(null);
+    setWalkability(null);
     try {
       const result = await fetchPropertyRiskProfile(address);
       setProfile(result);
+      setLoading(false);
+      setWalkabilityLoading(true);
+      try {
+        const walkabilityResult = await fetchWalkability(result.geocode.lat, result.geocode.lng);
+        setWalkability(walkabilityResult);
+      } catch (err) {
+        setWalkability({
+          available: false,
+          reason: err instanceof Error ? err.message : 'Request failed',
+          source: '',
+        });
+      } finally {
+        setWalkabilityLoading(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
       setProfile(null);
-    } finally {
       setLoading(false);
     }
   }
@@ -763,12 +856,12 @@ export default function App() {
                 <ZoningBadge zoning={profile.zoning} />
               </div>
               <div className="mt-3 border-t border-neutral-100 pt-3">
-                <AgentPanel profile={profile} />
+                <AgentPanel profile={profile} walkability={walkability} walkabilityLoading={walkabilityLoading} />
               </div>
             </>
           ) : (
             <div className="mt-2">
-              <HomeownerPanel profile={profile} />
+              <HomeownerPanel profile={profile} walkability={walkability} walkabilityLoading={walkabilityLoading} />
             </div>
           )}
         </div>

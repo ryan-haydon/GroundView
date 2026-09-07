@@ -73,6 +73,15 @@ export type ZoningResult =
   | { available: true; municipality: string; zoneCode: string; zoneDescription: string | null; source: string }
   | { available: false; reason: string; source: string };
 
+// Our own index computed from OpenStreetMap — deliberately not the Walk
+// Score product (see backend/src/connectors/walkability.ts). Higher is more
+// walkable. NOT part of PropertyRiskProfile — fetched separately (see
+// fetchWalkability below) since Overpass is meaningfully slower/flakier
+// than this app's other sources and shouldn't gate the whole page.
+export type WalkabilityResult =
+  | { available: true; score: number; intersectionCount: number; amenityCount: number; radiusM: number; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
@@ -144,6 +153,19 @@ export async function fetchNearestFirstResponder(
   type: FirstResponderType,
 ): Promise<FirstResponderResult> {
   const res = await fetch(`/api/nearest-responder?lat=${lat}&lng=${lng}&type=${type}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+// Fetched separately from fetchPropertyRiskProfile, right after it resolves
+// — not awaited before showing the rest of the property panel, since
+// Overpass can take 15-30+ seconds on a bad day (see
+// backend/src/connectors/walkability.ts).
+export async function fetchWalkability(lat: number, lng: number): Promise<WalkabilityResult> {
+  const res = await fetch(`/api/walkability?lat=${lat}&lng=${lng}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as { error?: string });
     throw new Error(body.error ?? `Request failed with status ${res.status}`);
