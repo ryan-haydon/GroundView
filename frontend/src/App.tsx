@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { AddressSearch } from './components/AddressSearch';
+import { InfoTooltip } from './components/InfoTooltip';
 import { RiskMap } from './components/RiskMap';
-import { fetchPropertyRiskProfile, type FireRiskTier, type PropertyRiskProfile } from './lib/api';
+import {
+  fetchPropertyRiskProfile,
+  type FireHistoryResult,
+  type FireRiskTier,
+  type PropertyRiskProfile,
+} from './lib/api';
 
 // This scale is ours, not an official one — see fireHistory.ts for the
 // hand-set, empirically-checked-but-not-calibrated thresholds behind it.
@@ -12,11 +18,81 @@ const FIRE_HISTORY_STYLES: Record<FireRiskTier, string> = {
   High: 'bg-red-100 text-red-800',
 };
 
+const FIRE_HISTORY_DOT: Record<FireRiskTier, string> = {
+  Low: 'bg-neutral-400',
+  Moderate: 'bg-yellow-500',
+  Elevated: 'bg-orange-500',
+  High: 'bg-red-500',
+};
+
+// Mirrors the thresholds in backend/src/connectors/fireHistory.ts —
+// keep these two in sync if the model changes.
+const FIRE_HISTORY_THRESHOLDS: Array<{ tier: FireRiskTier; label: string }> = [
+  { tier: 'Low', label: 'up to 5 ha/yr' },
+  { tier: 'Moderate', label: 'up to 50 ha/yr' },
+  { tier: 'Elevated', label: 'up to 300 ha/yr' },
+  { tier: 'High', label: 'over 300 ha/yr' },
+];
+
 function NotAvailableBadge({ label, reason }: { label: string; reason: string }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 font-mono text-xs uppercase text-neutral-500">
       {label} N/A — {reason}
     </span>
+  );
+}
+
+function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
+  if (!fireHistory.available) {
+    return <NotAvailableBadge label="Fire history" reason={fireHistory.reason} />;
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span
+          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_HISTORY_STYLES[fireHistory.tier]}`}
+        >
+          Fire history: {fireHistory.tier} ({fireHistory.fireCount} fire{fireHistory.fireCount === 1 ? '' : 's'}{' '}
+          within {fireHistory.radiusKm} km since {fireHistory.recordStartYear})
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">How this score is calculated</p>
+      <p className="mb-2.5">
+        <strong className="text-neutral-900">Frequency</strong> (fire count) and{' '}
+        <strong className="text-neutral-900">severity</strong> (hectares burned) combined — not frequency alone. The
+        score is hectares burned per year within {fireHistory.radiusKm} km, since {fireHistory.recordStartYear}.
+      </p>
+
+      <ul className="mb-2.5 divide-y divide-neutral-100 rounded-md border border-neutral-100">
+        {FIRE_HISTORY_THRESHOLDS.map(({ tier, label }) => (
+          <li
+            key={tier}
+            className={`flex items-center justify-between px-2 py-1 ${
+              tier === fireHistory.tier ? 'bg-neutral-50 font-medium text-neutral-900' : ''
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <span className={`h-1.5 w-1.5 rounded-full ${FIRE_HISTORY_DOT[tier]}`} />
+              {tier}
+            </span>
+            <span className="font-mono text-[11px]">{label}</span>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mb-2.5 rounded-md bg-neutral-50 px-2 py-1.5">
+        This property: <strong className="text-neutral-900">{fireHistory.annualizedHaPerYear.toLocaleString()} ha/yr</strong>{' '}
+        from {fireHistory.fireCount} fire{fireHistory.fireCount === 1 ? '' : 's'} totalling{' '}
+        {fireHistory.totalHectares.toLocaleString()} ha → <strong className="text-neutral-900">{fireHistory.tier}</strong>.
+      </p>
+
+      <p className="text-[11px] text-neutral-400">
+        Hand-set thresholds, checked against real BC examples — not a statistically calibrated model. Source:
+        National Fire Database (NRCan).
+      </p>
+    </InfoTooltip>
   );
 }
 
@@ -67,18 +143,7 @@ export default function App() {
               <NotAvailableBadge label="Flood" reason={profile.flood.reason} />
             )}
 
-            {profile.fireHistory.available ? (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_HISTORY_STYLES[profile.fireHistory.tier]}`}
-                title={`${profile.fireHistory.fireCount} recorded fire(s) within ${profile.fireHistory.radiusKm} km since ${profile.fireHistory.recordStartYear} · ${profile.fireHistory.totalHectares.toLocaleString()} ha total`}
-              >
-                Fire history: {profile.fireHistory.tier} ({profile.fireHistory.fireCount} fire
-                {profile.fireHistory.fireCount === 1 ? '' : 's'} within {profile.fireHistory.radiusKm} km since{' '}
-                {profile.fireHistory.recordStartYear})
-              </span>
-            ) : (
-              <NotAvailableBadge label="Fire history" reason={profile.fireHistory.reason} />
-            )}
+            <FireHistoryBadge fireHistory={profile.fireHistory} />
           </div>
         </div>
       )}
