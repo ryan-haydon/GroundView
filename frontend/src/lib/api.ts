@@ -127,6 +127,41 @@ export async function fetchNearestFirstResponder(
   return res.json();
 }
 
+// One polygon per BC CMA this app has crime data for, independent of any
+// address lookup — feeds the map's "Show crime overlay" toggle. See
+// backend/src/types.ts for why only these 7 (not the whole province).
+export interface CrimeOverlayFeature {
+  cmaName: string;
+  severityIndex: number;
+  year: number;
+  geometry: GeoJSONGeometry;
+}
+
+export type CrimeOverlayResult =
+  | { available: true; features: CrimeOverlayFeature[]; source: string }
+  | { available: false; reason: string; source: string };
+
+// Same 85/115/160 breakpoints as the property Crime Risk Score badge's
+// colour scale (App.tsx's crimeSeverityStyle) — kept in sync by hand since
+// one is Tailwind classes sized for a small text pill and this is map fill
+// colours at a very different scale; there's no single value to share.
+export const CRIME_OVERLAY_THRESHOLDS = { moderate: 85, elevated: 115, high: 160 };
+export const CRIME_OVERLAY_COLORS = {
+  low: '#9ca3af', // neutral-400
+  moderate: '#facc15', // yellow-400
+  elevated: '#fb923c', // orange-400
+  high: '#ef4444', // red-500
+};
+
+export async function fetchCrimeOverlay(): Promise<CrimeOverlayResult> {
+  const res = await fetch('/api/crime-overlay');
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
 export interface AddressSuggestion {
   label: string;
 }

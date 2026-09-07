@@ -1,12 +1,12 @@
 import type { CrimeResult } from '../types.js';
 
-const CMA_BOUNDARY_QUERY_URL =
+export const CMA_BOUNDARY_QUERY_URL =
   'https://geo.statcan.gc.ca/geo_wa/rest/services/2021/Cartographic_boundary_files/MapServer/6/query';
-const WDS_SERIES_INFO_URL = 'https://www150.statcan.gc.ca/t1/wds/rest/getSeriesInfoFromCubePidCoord';
-const WDS_DATA_URL = 'https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods';
+export const WDS_SERIES_INFO_URL = 'https://www150.statcan.gc.ca/t1/wds/rest/getSeriesInfoFromCubePidCoord';
+export const WDS_DATA_URL = 'https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods';
 
-const CSI_PRODUCT_ID = 35100026; // "Crime severity index and weighted clearance rates..."
-const CSI_STATISTIC_MEMBER = 1; // confirmed via getCubeMetadata: 1 = "Crime severity index" (overall)
+export const CSI_PRODUCT_ID = 35100026; // "Crime severity index and weighted clearance rates..."
+export const CSI_STATISTIC_MEMBER = 1; // confirmed via getCubeMetadata: 1 = "Crime severity index" (overall)
 
 const RATE_PRODUCT_ID = 35100177; // "Incident-based crime statistics, by detailed violations..."
 const RATE_VIOLATIONS_TOTAL_MEMBER = 1; // "Total, all violations"
@@ -19,7 +19,7 @@ const SOURCE_LABEL = 'Statistics Canada, tables 35-10-0026 and 35-10-0177';
 // identical CMA — e.g. Kamloops is memberId 54 in the CSI table but 55 in
 // the incident-rate table. Two separate maps, keyed by the same real-world
 // CMAPUID so the "which CMAs do we support" list only needs to be edited once.
-const CMA_PUID_TO_CSI_MEMBER: Record<string, number> = {
+export const CMA_PUID_TO_CSI_MEMBER: Record<string, number> = {
   '59915': 48, // Kelowna
   '59925': 54, // Kamloops
   '59930': 55, // Chilliwack
@@ -71,7 +71,7 @@ async function findCmaAtPoint(lat: number, lng: number): Promise<CmaMatch | null
   return feature ? { name: feature.attributes.CMANAME, puid: feature.attributes.CMAPUID } : null;
 }
 
-interface SeriesPoint {
+export interface SeriesPoint {
   value: number;
   year: number;
   priorValue: number | null;
@@ -84,7 +84,7 @@ interface SeriesPoint {
  * only "resolve this coordinate to a vector" and "give me data for this
  * vector." `members` is padded to WDS's fixed 10-slot coordinate format.
  */
-async function fetchSeries(productId: number, members: number[]): Promise<SeriesPoint> {
+export async function fetchSeries(productId: number, members: number[]): Promise<SeriesPoint> {
   const coordinate = [...members, ...Array(10 - members.length).fill(0)].join('.');
 
   const infoRes = await fetch(WDS_SERIES_INFO_URL, {
@@ -116,6 +116,83 @@ async function fetchSeries(productId: number, members: number[]): Promise<Series
     year: new Date(latest.refPer).getUTCFullYear(),
     priorValue: prior ? prior.value : null,
   };
+}
+
+/**
+ * Same two-step resolve-then-fetch as `fetchSeries`, but for many
+ * coordinates on the SAME product at once, as two batched WDS calls instead
+ * of N pairs of calls. WDS's own request bodies are arrays specifically to
+ * support this.
+ *
+ * TWO REAL BUGS, FOUND AND FIXED building the crime overlay (7 CMAs' CSI
+ * values fetched at once):
+ *
+ * 1. Firing `fetchSeries` for all 7 via `Promise.all` — 7 concurrent bursts
+ *    of 2 HTTP calls each — got a `430` from StatCan's WDS every time,
+ *    confirmed reproducible. Fixed by batching into one pair of calls.
+ * 2. Naively zipping the batched response back to the request BY ARRAY
+ *    INDEX silently produced wrong values for every CMA except the one that
+ *    happened to already be first — confirmed live: WDS does NOT preserve
+ *    request order once enough items are batched. Sending coordinates for
+ *    member IDs [48, 54, 55, 39, 37, 38, 56] (in that order) came back
+ *    re-sorted as [37, 38, 39, 48, 54, 55, 56] — ascending numeric order,
+ *    not request order. A 3-item test done earlier happened to already be
+ *    in ascending order, which is why this looked order-preserving until
+ *    tested with the real 7-item batch. Fixed by matching each result back
+ *    to its request using the `coordinate` / `vectorId` fields WDS echoes
+ *    in every response object, never by position.
+ */
+export async function fetchSeriesBatch(productId: number, memberSets: number[][]): Promise<SeriesPoint[]> {
+  const coordinates = memberSets.map((members) => [...members, ...Array(10 - members.length).fill(0)].join('.'));
+
+  const infoRes = await fetch(WDS_SERIES_INFO_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(coordinates.map((coordinate) => ({ productId, coordinate }))),
+  });
+  if (!infoRes.ok) throw new Error(`StatCan WDS series lookup returned ${infoRes.status}`);
+  const infoBody = (await infoRes.json()) as Array<{ object?: { coordinate?: string; vectorId?: number } }>;
+
+  const vectorIdByCoordinate = new Map<string, number>();
+  for (const entry of infoBody) {
+    if (entry.object?.coordinate && entry.object?.vectorId) {
+      vectorIdByCoordinate.set(entry.object.coordinate, entry.object.vectorId);
+    }
+  }
+  const vectorIds = coordinates.map((coordinate) => {
+    const vectorId = vectorIdByCoordinate.get(coordinate);
+    if (!vectorId) throw new Error(`No series found for product ${productId}, coordinate ${coordinate}`);
+    return vectorId;
+  });
+
+  const dataRes = await fetch(WDS_DATA_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(vectorIds.map((vectorId) => ({ vectorId, latestN: 2 }))),
+  });
+  if (!dataRes.ok) throw new Error(`StatCan WDS data fetch returned ${dataRes.status}`);
+  const dataBody = (await dataRes.json()) as Array<{
+    object?: { vectorId?: number; vectorDataPoint?: Array<{ refPer: string; value: number }> };
+  }>;
+
+  const pointsByVectorId = new Map<number, Array<{ refPer: string; value: number }>>();
+  for (const entry of dataBody) {
+    if (entry.object?.vectorId != null) {
+      pointsByVectorId.set(entry.object.vectorId, entry.object.vectorDataPoint ?? []);
+    }
+  }
+
+  return coordinates.map((coordinate, i) => {
+    const points = pointsByVectorId.get(vectorIds[i]) ?? [];
+    const latest = points[points.length - 1];
+    if (!latest) throw new Error(`No data points returned for product ${productId}, coordinate ${coordinate}`);
+    const prior = points.length > 1 ? points[points.length - 2] : null;
+    return {
+      value: latest.value,
+      year: new Date(latest.refPer).getUTCFullYear(),
+      priorValue: prior ? prior.value : null,
+    };
+  });
 }
 
 /**

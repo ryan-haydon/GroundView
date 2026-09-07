@@ -86,6 +86,25 @@ export type CrimeResult =
     }
   | { available: false; reason: string; source: string };
 
+// One polygon per BC Census Metropolitan Area this app has crime data for
+// (the same 7 named in CrimeResult), each carrying its own Crime Severity
+// Index — a province-wide visual companion to the per-property Crime Risk
+// Score badge, not tied to any specific address lookup. Deliberately only
+// covers the 7 CMAs: outside them there's no metro-area-level number to
+// shade with, only the same coarse provincial figure everywhere, which
+// would misrepresent uniform coverage that doesn't exist (same reasoning as
+// FloodResult's studied-areas-only design).
+export interface CrimeOverlayFeature {
+  cmaName: string;
+  severityIndex: number;
+  year: number;
+  geometry: GeoJSONGeometry;
+}
+
+export type CrimeOverlayResult =
+  | { available: true; features: CrimeOverlayFeature[]; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;

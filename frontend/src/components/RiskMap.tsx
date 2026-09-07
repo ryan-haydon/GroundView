@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { FIRST_RESPONDER_COLORS, type FirstResponderResult, type FirstResponderType, type PropertyRiskProfile } from '../lib/api';
+import {
+  CRIME_OVERLAY_COLORS,
+  CRIME_OVERLAY_THRESHOLDS,
+  fetchCrimeOverlay,
+  FIRST_RESPONDER_COLORS,
+  type FirstResponderResult,
+  type FirstResponderType,
+  type PropertyRiskProfile,
+} from '../lib/api';
 
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
@@ -44,12 +52,21 @@ const FLOODPLAIN_WMS_URL =
 
 const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANCE'];
 
+const CRIME_OVERLAY_SOURCE = 'crime-overlay';
+const CRIME_OVERLAY_FILL_LAYER = 'crime-overlay-fill';
+const CRIME_OVERLAY_OUTLINE_LAYER = 'crime-overlay-outline';
+
 export function RiskMap({ profile, responder }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const responderMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const crimeOverlayPopupRef = useRef<maplibregl.Popup | null>(null);
+  const crimeOverlayLoadedRef = useRef(false);
   const [showFloodplains, setShowFloodplains] = useState(false);
+  const [showCrimeOverlay, setShowCrimeOverlay] = useState(false);
+  const [crimeOverlayLoading, setCrimeOverlayLoading] = useState(false);
+  const [crimeOverlayError, setCrimeOverlayError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -103,6 +120,103 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     const next = !showFloodplains;
     map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', next ? 'visible' : 'none');
     setShowFloodplains(next);
+  }
+
+  // Fetched once, lazily, on the first toggle-on — not at map creation like
+  // the floodplain WMS layer, since this needs a real API round trip
+  // (StatCan boundaries + Crime Severity Index) rather than just pointing at
+  // a tile URL. Every toggle after the first just flips layer visibility,
+  // same as toggleFloodplains.
+  async function toggleCrimeOverlay() {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (crimeOverlayLoadedRef.current) {
+      const next = !showCrimeOverlay;
+      map.setLayoutProperty(CRIME_OVERLAY_FILL_LAYER, 'visibility', next ? 'visible' : 'none');
+      map.setLayoutProperty(CRIME_OVERLAY_OUTLINE_LAYER, 'visibility', next ? 'visible' : 'none');
+      setShowCrimeOverlay(next);
+      return;
+    }
+
+    setCrimeOverlayLoading(true);
+    setCrimeOverlayError(null);
+    try {
+      const result = await fetchCrimeOverlay();
+      if (!result.available) {
+        setCrimeOverlayError(result.reason);
+        return;
+      }
+
+      const featureCollection = {
+        type: 'FeatureCollection',
+        features: result.features.map((f) => ({
+          type: 'Feature',
+          geometry: f.geometry,
+          properties: { cmaName: f.cmaName, severityIndex: f.severityIndex, year: f.year },
+        })),
+      };
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+      map.addSource(CRIME_OVERLAY_SOURCE, { type: 'geojson', data: featureCollection as any });
+      map.addLayer({
+        id: CRIME_OVERLAY_FILL_LAYER,
+        type: 'fill',
+        source: CRIME_OVERLAY_SOURCE,
+        paint: {
+          // Same 85/115/160 breakpoints as the property badge's colour
+          // scale — see CRIME_OVERLAY_THRESHOLDS in lib/api.ts.
+          'fill-color': [
+            'step',
+            ['get', 'severityIndex'],
+            CRIME_OVERLAY_COLORS.low,
+            CRIME_OVERLAY_THRESHOLDS.moderate,
+            CRIME_OVERLAY_COLORS.moderate,
+            CRIME_OVERLAY_THRESHOLDS.elevated,
+            CRIME_OVERLAY_COLORS.elevated,
+            CRIME_OVERLAY_THRESHOLDS.high,
+            CRIME_OVERLAY_COLORS.high,
+          ],
+          'fill-opacity': 0.45,
+        },
+      });
+      map.addLayer({
+        id: CRIME_OVERLAY_OUTLINE_LAYER,
+        type: 'line',
+        source: CRIME_OVERLAY_SOURCE,
+        paint: { 'line-color': '#57534e', 'line-width': 1 },
+      });
+
+      map.on('mouseenter', CRIME_OVERLAY_FILL_LAYER, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', CRIME_OVERLAY_FILL_LAYER, () => {
+        map.getCanvas().style.cursor = '';
+      });
+      map.on('click', CRIME_OVERLAY_FILL_LAYER, (e) => {
+        const feature = e.features?.[0];
+        if (!feature) return;
+        const { cmaName, severityIndex, year } = feature.properties as {
+          cmaName: string;
+          severityIndex: number;
+          year: number;
+        };
+        crimeOverlayPopupRef.current?.remove();
+        crimeOverlayPopupRef.current = new maplibregl.Popup({ offset: 8 })
+          .setLngLat(e.lngLat)
+          .setHTML(
+            `<div style="font:12px system-ui;line-height:1.4"><strong>${cmaName}</strong><br/>Crime Risk Score: ${severityIndex.toLocaleString()} (${year})</div>`,
+          )
+          .addTo(map);
+      });
+
+      crimeOverlayLoadedRef.current = true;
+      setShowCrimeOverlay(true);
+    } catch (err) {
+      setCrimeOverlayError(err instanceof Error ? err.message : 'Crime overlay is unavailable');
+    } finally {
+      setCrimeOverlayLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -239,19 +353,69 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
-      <button
-        type="button"
-        onClick={toggleFloodplains}
-        className={`absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
-          showFloodplains
-            ? 'border-sky-600 bg-sky-600 text-white'
-            : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
-        }`}
-        title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above."
-      >
-        <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
-        {showFloodplains ? 'Hide' : 'Show'} floodplains
-      </button>
+
+      <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
+        <button
+          type="button"
+          onClick={toggleFloodplains}
+          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+            showFloodplains
+              ? 'border-sky-600 bg-sky-600 text-white'
+              : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+          }`}
+          title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above."
+        >
+          <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
+          {showFloodplains ? 'Hide' : 'Show'} floodplains
+        </button>
+
+        <button
+          type="button"
+          onClick={toggleCrimeOverlay}
+          disabled={crimeOverlayLoading}
+          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm disabled:cursor-wait disabled:opacity-60 ${
+            showCrimeOverlay
+              ? 'border-orange-600 bg-orange-600 text-white'
+              : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+          }`}
+          title="Shade BC's 7 named metro areas by Crime Severity Index — the same underlying number as the property's Crime Risk Score badge, not tied to any specific address."
+        >
+          <span
+            className="h-2 w-2 rounded-sm"
+            style={{ backgroundColor: showCrimeOverlay ? '#fff' : CRIME_OVERLAY_COLORS.elevated }}
+          />
+          {crimeOverlayLoading ? 'Loading…' : showCrimeOverlay ? 'Hide crime overlay' : 'Show crime overlay'}
+        </button>
+
+        {crimeOverlayError && (
+          <p className="max-w-[220px] rounded-md border border-red-300 bg-red-50 px-2 py-1 text-right text-[11px] text-red-700 shadow-sm">
+            {crimeOverlayError}
+          </p>
+        )}
+      </div>
+
+      {showCrimeOverlay && (
+        <div className="absolute bottom-3 left-3 z-10 rounded-md border border-neutral-200 bg-white px-2.5 py-2 text-[11px] shadow-sm">
+          <p className="mb-1 font-medium text-neutral-700">Crime Severity Index</p>
+          <div className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CRIME_OVERLAY_COLORS.low }} />
+            <span className="text-neutral-600">
+              &lt;{CRIME_OVERLAY_THRESHOLDS.moderate}
+            </span>
+            <span className="ml-2 h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CRIME_OVERLAY_COLORS.moderate }} />
+            <span className="text-neutral-600">
+              {CRIME_OVERLAY_THRESHOLDS.moderate}–{CRIME_OVERLAY_THRESHOLDS.elevated}
+            </span>
+            <span className="ml-2 h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CRIME_OVERLAY_COLORS.elevated }} />
+            <span className="text-neutral-600">
+              {CRIME_OVERLAY_THRESHOLDS.elevated}–{CRIME_OVERLAY_THRESHOLDS.high}
+            </span>
+            <span className="ml-2 h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CRIME_OVERLAY_COLORS.high }} />
+            <span className="text-neutral-600">&gt;{CRIME_OVERLAY_THRESHOLDS.high}</span>
+          </div>
+          <p className="mt-1 text-neutral-400">Only BC's 7 named metro areas have this figure — click a shaded area for details.</p>
+        </div>
+      )}
     </div>
   );
 }
