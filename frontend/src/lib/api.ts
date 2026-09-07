@@ -60,3 +60,21 @@ export async function fetchPropertyRiskProfile(address: string): Promise<Propert
   }
   return res.json();
 }
+
+export interface AddressSuggestion {
+  label: string;
+}
+
+// Typeahead only — a different service (Photon) than the authoritative
+// geocode above (NRCan). Failures here are non-fatal: an empty array just
+// means no dropdown, not an error the user needs to see.
+export async function fetchAddressSuggestions(query: string): Promise<AddressSuggestion[]> {
+  if (query.trim().length < 3) return [];
+  try {
+    const res = await fetch(`/api/autocomplete?q=${encodeURIComponent(query)}`);
+    if (!res.ok) return [];
+    return await res.json();
+  } catch {
+    return [];
+  }
+}

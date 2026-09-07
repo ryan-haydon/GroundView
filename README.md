@@ -8,18 +8,22 @@ This is milestone 1 of the MVP: prove the hardest part (real government connecto
 
 - **`backend/`** — Node + TypeScript + Express API.
   - `GET /api/property?address=...` → geocodes the address (NRCan Geolocator API), then fans out in parallel to BC's floodplain dataset and a historical fire frequency/severity score from the National Fire Database.
+  - `GET /api/autocomplete?q=...` → address typeahead suggestions (Photon), independent of the geocoder above.
 - **`frontend/`** — React + TypeScript + Tailwind + MapLibre GL JS.
-  - Address search → calls the backend → renders the property on a map, with the floodplain polygon shaded if one exists, plus flood and fire-history badges.
+  - Address search with a live autocomplete dropdown (debounced, arrow-key navigable) → calls the backend → renders the property on a map, with the floodplain polygon shaded if one exists, plus flood and fire-history badges.
 
-All three connectors are **free and keyless** — no API keys, no `.env` file needed for this milestone.
+All four connectors are **free and keyless** — no API keys, no `.env` file needed for this milestone.
 
 ## Data sources (verified live, not guessed)
 
 | Source | Endpoint | Notes |
 |---|---|---|
 | Geocoding | `https://geolocator.api.geo.ca/` | NRCan Geolocator API. Returns a flat JSON array, not GeoJSON. **Intermittently flaky** — see below. |
+| Address typeahead | `https://photon.komoot.io/api/` | A different service than the geocoder above, on purpose — see below. `bbox`-restricted to BC. |
 | Flood | `https://openmaps.gov.bc.ca/geo/pub/WHSE_BASEMAPPING.CWB_FLOODPLAINS_BC_AREA_SVW/ows` | WFS 2.0, `outputFormat=json`. Only ~130 polygons exist province-wide — this is a *studied-areas* dataset, not a full-coverage flood-risk layer. |
 | Fire history (static) | `https://geoserver.cwfif.nrcan.gc.ca/geoserver/ows`, layer `public:NFDB_point` | WFS 2.0, plain `latitude`/`longitude`/`year`/`size_ha` properties — no geometry reprojection needed. The live version of the National Fire Database; **18,696 records vs. 10,000** in a `FireHistory.csv` extract that prompted this connector, so the live source is used instead of bundling the file. |
+
+**Why autocomplete uses a different service than the geocode itself:** checked NRCan's Geolocator first, since it's already in use — it doesn't do prefix matching on a house-number-led query ("212 Sumac" returns a lake in Quebec and an intersection in Penticton, nothing relevant). Photon does real prefix matching and its `bbox` param scopes results to BC. Selecting a suggestion re-runs the normal `/api/property` lookup against the suggestion's text rather than trusting Photon's coordinates — one authoritative geocode source in the app, not two silently different ones depending on how the user got there. Photon's public instance is a shared demo service, same caveat as the OSM map tiles already in use: fine for development, needs a self-hosted instance or paid provider before real traffic. One more thing worth knowing if you're extending this: Node's default `fetch` User-Agent gets a silent 503 from Photon's edge — `autocomplete.ts` sends an explicit one.
 
 **A daily CWFIS fire-danger-rating connector was built and then removed.** It worked and was verified live, but it's a weather-forecast-style value ("today's fire danger") that isn't relevant to the real estate agent / homeowner audience this product targets — they care whether an area has historically burned, not today's conditions. That connector may be worth reviving for a future underwriter role, where day-of conditions matter more; it isn't here now, deliberately, not because it was broken.
 
