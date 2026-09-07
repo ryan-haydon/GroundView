@@ -1,21 +1,7 @@
 import { useState } from 'react';
 import { AddressSearch } from './components/AddressSearch';
 import { RiskMap } from './components/RiskMap';
-import {
-  fetchPropertyRiskProfile,
-  type FireDangerClass,
-  type FireRiskTier,
-  type PropertyRiskProfile,
-} from './lib/api';
-
-// Colors match CWFIS's own published legend for this layer, not an invented scale.
-const FIRE_DANGER_STYLES: Record<FireDangerClass, string> = {
-  Low: 'bg-blue-100 text-blue-800',
-  Moderate: 'bg-green-100 text-green-800',
-  High: 'bg-yellow-100 text-yellow-800',
-  'Very High': 'bg-orange-100 text-orange-800',
-  Extreme: 'bg-red-100 text-red-800',
-};
+import { fetchPropertyRiskProfile, type FireRiskTier, type PropertyRiskProfile } from './lib/api';
 
 // This scale is ours, not an official one — see fireHistory.ts for the
 // hand-set, empirically-checked-but-not-calibrated thresholds behind it.
@@ -58,7 +44,8 @@ export default function App() {
       <header>
         <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
         <p className="text-sm text-neutral-500">
-          Milestone 1 — address to geocode, plus two real connectors: BC floodplain data and CWFIS fire danger.
+          Milestone 1 — address to geocode, plus two real connectors: BC floodplain data and historical wildfire
+          frequency/severity.
         </p>
       </header>
 
@@ -78,17 +65,6 @@ export default function App() {
               </span>
             ) : (
               <NotAvailableBadge label="Flood" reason={profile.flood.reason} />
-            )}
-
-            {profile.wildfire.available ? (
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_DANGER_STYLES[profile.wildfire.dangerClass]}`}
-                title={`Canada's Forest Fire Danger Rating (CFFDRS), from CWFIS. Combines today's temperature, humidity, wind, and drought codes into one scale: Low, Moderate, High, Very High, Extreme. Recalculated daily — this reading is as of ${new Date(profile.wildfire.asOf).toLocaleDateString('en-CA')}.`}
-              >
-                Today's fire danger: {profile.wildfire.dangerClass}
-              </span>
-            ) : (
-              <NotAvailableBadge label="Fire danger" reason={profile.wildfire.reason} />
             )}
 
             {profile.fireHistory.available ? (

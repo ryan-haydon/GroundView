@@ -25,15 +25,6 @@ export type FloodResult =
   | { available: true; inFloodplain: true; features: FloodplainFeature[]; source: string }
   | { available: false; reason: string; source: string };
 
-export type FireDangerClass = 'Low' | 'Moderate' | 'High' | 'Very High' | 'Extreme';
-
-// Unlike flood, this is a daily weather-driven value, not a fixed
-// classification — `asOf` is always present so it can never be shown
-// without a date attached.
-export type WildfireResult =
-  | { available: true; dangerClass: FireDangerClass; asOf: string; source: string }
-  | { available: false; reason: string; source: string };
-
 export type FireRiskTier = 'Low' | 'Moderate' | 'Elevated' | 'High';
 
 // Static historical companion to WildfireResult — frequency/severity from
@@ -58,7 +49,6 @@ export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
-  wildfire: WildfireResult;
   fireHistory: FireHistoryResult;
 }
 

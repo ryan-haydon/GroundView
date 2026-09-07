@@ -31,25 +31,15 @@ export type FloodResult =
   | { available: true; inFloodplain: true; features: FloodplainFeature[]; source: string }
   | { available: false; reason: string; source: string };
 
-export type FireDangerClass = 'Low' | 'Moderate' | 'High' | 'Very High' | 'Extreme';
-
-// Same available/unavailable shape as FloodResult, for a different reason:
-// this is a DAILY, weather-driven value (CWFIS overwrites it every day), not
-// a static hazard classification. `asOf` is required so the UI can never
-// show this without a date attached — a "Low" reading is meaningless without
-// knowing whether it's from today or is stale.
-export type WildfireResult =
-  | { available: true; dangerClass: FireDangerClass; asOf: string; source: string }
-  | { available: false; reason: string; source: string };
-
 export type FireRiskTier = 'Low' | 'Moderate' | 'Elevated' | 'High';
 
-// A static, historical companion to the daily WildfireResult above — this is
-// what actually answers "has this area burned before," not "what's the
-// weather forecast today." Always `available: true` on a successful query,
-// even with fireCount 0: the National Fire Database attempts nationwide
-// historical coverage (unlike the flood dataset's studied-areas-only
-// design), so "no recorded fires nearby" is itself a real, meaningful
+// A static, historical wildfire score — daily fire-weather danger (CWFIS)
+// was tried and removed: not relevant to the agent/homeowner audience this
+// product targets, who care whether an area has historically burned, not
+// today's fire-weather forecast. Always `available: true` on a successful
+// query, even with fireCount 0: the National Fire Database attempts
+// nationwide historical coverage (unlike the flood dataset's studied-areas-
+// only design), so "no recorded fires nearby" is itself a real, meaningful
 // result — not a coverage gap. `available: false` here means the query
 // itself failed, not "no data."
 export type FireHistoryResult =
@@ -70,6 +60,5 @@ export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
   flood: FloodResult;
-  wildfire: WildfireResult;
   fireHistory: FireHistoryResult;
 }
