@@ -83,9 +83,9 @@ export default function App() {
             {profile.wildfire.available ? (
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_DANGER_STYLES[profile.wildfire.dangerClass]}`}
+                title={`Canada's Forest Fire Danger Rating (CFFDRS), from CWFIS. Combines today's temperature, humidity, wind, and drought codes into one scale: Low, Moderate, High, Very High, Extreme. Recalculated daily — this reading is as of ${new Date(profile.wildfire.asOf).toLocaleDateString('en-CA')}.`}
               >
-                Today's fire danger: {profile.wildfire.dangerClass} — as of{' '}
-                {new Date(profile.wildfire.asOf).toLocaleDateString('en-CA')}
+                Today's fire danger: {profile.wildfire.dangerClass}
               </span>
             ) : (
               <NotAvailableBadge label="Fire danger" reason={profile.wildfire.reason} />
