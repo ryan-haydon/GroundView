@@ -188,7 +188,7 @@ function CrimeBadge({ crime }: { crime: CrimeResult }) {
         <span
           className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${crimeSeverityStyle(crime.severityIndex)}`}
         >
-          Crime Severity Index: {crime.severityIndex.toLocaleString()}
+          Crime Risk Score: {crime.severityIndex.toLocaleString()}
         </span>
       }
     >
