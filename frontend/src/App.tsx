@@ -3,10 +3,14 @@ import { AddressSearch } from './components/AddressSearch';
 import { InfoTooltip } from './components/InfoTooltip';
 import { RiskMap } from './components/RiskMap';
 import {
+  fetchNearestFirstResponder,
   fetchPropertyRiskProfile,
+  FIRST_RESPONDER_COLORS,
   type CrimeResult,
   type FireHistoryResult,
   type FireRiskTier,
+  type FirstResponderResult,
+  type FirstResponderType,
   type FloodResult,
   type PropertyRiskProfile,
 } from './lib/api';
@@ -240,14 +244,72 @@ function CrimeBadge({ crime }: { crime: CrimeResult }) {
   );
 }
 
+// A property's own risk badges come from BC/federal sources; these three
+// come from a different, on-demand dataset (BC First Responders, GeoBC) —
+// see FirstResponderResult in lib/api.ts for why they're fetched per click
+// rather than bundled into the initial lookup.
+const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANCE'];
+
+const FIRST_RESPONDER_LABELS: Record<FirstResponderType, string> = {
+  POLICE: 'Nearest Police Station',
+  FIRE: 'Nearest Fire Hall',
+  AMBULANCE: 'Nearest Ambulance',
+};
+
+function formatDrivingMinutes(minutes: number): string {
+  return minutes < 1 ? 'under 1 min' : `${Math.round(minutes)} min`;
+}
+
+function FirstResponderButton({
+  type,
+  loading,
+  result,
+  onClick,
+}: {
+  type: FirstResponderType;
+  loading: boolean;
+  result: FirstResponderResult | undefined;
+  onClick: () => void;
+}) {
+  return (
+    <div className="flex min-w-[220px] flex-col gap-1">
+      <button
+        type="button"
+        onClick={onClick}
+        disabled={loading}
+        className="inline-flex items-center gap-1.5 self-start rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 shadow-sm hover:bg-neutral-50 disabled:cursor-wait disabled:opacity-60"
+      >
+        <span className="h-2 w-2 rounded-full" style={{ backgroundColor: FIRST_RESPONDER_COLORS[type] }} />
+        {loading ? 'Calculating…' : FIRST_RESPONDER_LABELS[type]}
+      </button>
+      {result &&
+        (result.available ? (
+          <p className="text-[11px] leading-snug text-neutral-600">
+            <strong className="text-neutral-900">{result.facility.name}</strong>
+            <br />
+            {result.drivingKm.toFixed(1)} km / {formatDrivingMinutes(result.drivingMinutes)} driving (
+            {result.straightLineKm.toFixed(1)} km straight-line)
+          </p>
+        ) : (
+          <p className="text-[11px] text-red-600">{result.reason}</p>
+        ))}
+    </div>
+  );
+}
+
 export default function App() {
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [responderResults, setResponderResults] = useState<Partial<Record<FirstResponderType, FirstResponderResult>>>(
+    {},
+  );
+  const [responderLoading, setResponderLoading] = useState<FirstResponderType | null>(null);
 
   async function handleSearch(address: string) {
     setLoading(true);
     setError(null);
+    setResponderResults({});
     try {
       const result = await fetchPropertyRiskProfile(address);
       setProfile(result);
@@ -256,6 +318,26 @@ export default function App() {
       setProfile(null);
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleFindResponder(type: FirstResponderType) {
+    if (!profile) return;
+    setResponderLoading(type);
+    try {
+      const result = await fetchNearestFirstResponder(profile.geocode.lat, profile.geocode.lng, type);
+      setResponderResults((prev) => ({ ...prev, [type]: result }));
+    } catch (err) {
+      setResponderResults((prev) => ({
+        ...prev,
+        [type]: {
+          available: false,
+          reason: err instanceof Error ? err.message : 'Request failed',
+          source: '',
+        },
+      }));
+    } finally {
+      setResponderLoading(null);
     }
   }
 
@@ -286,8 +368,25 @@ export default function App() {
         </div>
       )}
 
+      {profile && (
+        <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
+          <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
+          <div className="flex flex-wrap gap-4">
+            {FIRST_RESPONDER_TYPES.map((type) => (
+              <FirstResponderButton
+                key={type}
+                type={type}
+                loading={responderLoading === type}
+                result={responderResults[type]}
+                onClick={() => handleFindResponder(type)}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
-        <RiskMap profile={profile} />
+        <RiskMap profile={profile} responders={responderResults} />
       </div>
     </div>
   );

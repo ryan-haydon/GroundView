@@ -93,3 +93,33 @@ export interface PropertyRiskProfile {
   fireHistory: FireHistoryResult;
   crime: CrimeResult;
 }
+
+export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';
+
+export interface FirstResponderFacility {
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+// On-demand, not part of PropertyRiskProfile: unlike the other connectors,
+// this one costs a call to a shared public routing service (OSRM), so it
+// only runs when a user actually clicks one of the three "nearest ___"
+// buttons for a specific property, not on every address lookup.
+// `available: false` covers both "no facility of this type in the dataset"
+// (shouldn't happen — all three RESP_GRP values exist province-wide) and
+// real routing-service failures; see firstResponders.ts for why "nearest" is
+// decided by straight-line distance even though the number shown is driving
+// distance/time.
+export type FirstResponderResult =
+  | {
+      available: true;
+      facility: FirstResponderFacility;
+      straightLineKm: number;
+      drivingKm: number;
+      drivingMinutes: number;
+      routeGeometry: GeoJSONGeometry;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };

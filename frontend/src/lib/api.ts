@@ -71,8 +71,55 @@ export interface PropertyRiskProfile {
   crime: CrimeResult;
 }
 
+export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';
+
+// Shared between the buttons (App.tsx) and their markers/route lines on the
+// map (RiskMap.tsx) so a button and "its" line on the map are visibly the
+// same colour.
+export const FIRST_RESPONDER_COLORS: Record<FirstResponderType, string> = {
+  POLICE: '#2563eb',
+  FIRE: '#dc2626',
+  AMBULANCE: '#d97706',
+};
+
+export interface FirstResponderFacility {
+  name: string;
+  address: string;
+  lat: number;
+  lng: number;
+}
+
+// Fetched on demand per button click, not part of PropertyRiskProfile — see
+// backend/src/types.ts for why. "Nearest" is decided by straight-line
+// distance; drivingKm/drivingMinutes come from a real routing call to that
+// one candidate, not an estimate.
+export type FirstResponderResult =
+  | {
+      available: true;
+      facility: FirstResponderFacility;
+      straightLineKm: number;
+      drivingKm: number;
+      drivingMinutes: number;
+      routeGeometry: GeoJSONGeometry;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export async function fetchPropertyRiskProfile(address: string): Promise<PropertyRiskProfile> {
   const res = await fetch(`/api/property?address=${encodeURIComponent(address)}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchNearestFirstResponder(
+  lat: number,
+  lng: number,
+  type: FirstResponderType,
+): Promise<FirstResponderResult> {
+  const res = await fetch(`/api/nearest-responder?lat=${lat}&lng=${lng}&type=${type}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as { error?: string });
     throw new Error(body.error ?? `Request failed with status ${res.status}`);

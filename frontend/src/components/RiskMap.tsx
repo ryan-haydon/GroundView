@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import type { PropertyRiskProfile } from '../lib/api';
+import { FIRST_RESPONDER_COLORS, type FirstResponderResult, type FirstResponderType, type PropertyRiskProfile } from '../lib/api';
 
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
+  responders?: Partial<Record<FirstResponderType, FirstResponderResult>>;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -39,10 +40,13 @@ const FLOODPLAIN_WMS_URL =
   '&styles=&format=image/png&transparent=true' +
   '&width=256&height=256&crs=EPSG:3857&bbox={bbox-epsg-3857}';
 
-export function RiskMap({ profile }: RiskMapProps) {
+const FIRST_RESPONDER_TYPES: FirstResponderType[] = ['POLICE', 'FIRE', 'AMBULANCE'];
+
+export function RiskMap({ profile, responders }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const responderMarkersRef = useRef<Partial<Record<FirstResponderType, maplibregl.Marker>>>({});
   const [showFloodplains, setShowFloodplains] = useState(false);
 
   useEffect(() => {
@@ -73,6 +77,22 @@ export function RiskMap({ profile }: RiskMapProps) {
 
     if (map.isStyleLoaded()) addFloodplainLayer();
     else map.once('load', addFloodplainLayer);
+
+    // REAL BUG, FOUND AND FIXED: MapLibre sizes its internal canvas once at
+    // creation and only re-measures on the window's own resize event — it
+    // has no way to know the *container* div changed size for some other
+    // reason. This container does: it's a flex-1 sibling of the results
+    // card above it, which grows by several rows as flood/fire/crime badges
+    // and then the three "nearest ___" results render in. Confirmed live:
+    // after two responder results were showing, `fitBounds` positioned two
+    // of the three markers above and below the visibly rendered map
+    // area — MapLibre was still projecting against the taller canvas size
+    // measured at initial mount, before those rows existed. A ResizeObserver
+    // on the container calling `map.resize()` keeps MapLibre's internal size
+    // in sync with whatever the flex layout actually gives it.
+    const resizeObserver = new ResizeObserver(() => map.resize());
+    resizeObserver.observe(containerRef.current);
+    return () => resizeObserver.disconnect();
   }, []);
 
   function toggleFloodplains() {
@@ -131,6 +151,95 @@ export function RiskMap({ profile }: RiskMapProps) {
     if (map.isStyleLoaded()) applyLayers();
     else map.once('load', applyLayers);
   }, [profile]);
+
+  // Draws a marker + driving-route line per computed "nearest ___" result,
+  // colour-matched to its button in App.tsx. Independent of the effect above
+  // so clicking a responder button doesn't re-fetch or redraw the property's
+  // own flood/marker layers.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const applyResponders = () => {
+      // Each result row adds visible height above the map, shrinking this
+      // flex-1 container — but the ResizeObserver above reacts to that
+      // asynchronously, and `fitBounds` below needs the map to already know
+      // its NEW size before it runs, not after. Confirmed live: without this,
+      // fitBounds computed camera bounds against the container's stale
+      // (taller, pre-shrink) size, positioning markers above/below the
+      // actually-visible map area. Calling `resize()` synchronously here
+      // closes that race outright, independent of when the observer fires.
+      map.resize();
+
+      for (const type of FIRST_RESPONDER_TYPES) {
+        responderMarkersRef.current[type]?.remove();
+        delete responderMarkersRef.current[type];
+
+        const layerId = `responder-route-${type}`;
+        if (map.getLayer(layerId)) map.removeLayer(layerId);
+        if (map.getSource(layerId)) map.removeSource(layerId);
+      }
+
+      const available = FIRST_RESPONDER_TYPES.filter((type) => responders?.[type]?.available) as Array<
+        FirstResponderType
+      >;
+      if (available.length === 0 || !profile) return;
+
+      const bounds = new maplibregl.LngLatBounds(
+        [profile.geocode.lng, profile.geocode.lat],
+        [profile.geocode.lng, profile.geocode.lat],
+      );
+
+      for (const type of available) {
+        const result = responders![type]!;
+        if (!result.available) continue;
+        const color = FIRST_RESPONDER_COLORS[type];
+
+        const marker = new maplibregl.Marker({ color })
+          .setLngLat([result.facility.lng, result.facility.lat])
+          .setPopup(new maplibregl.Popup({ offset: 16 }).setText(result.facility.name))
+          .addTo(map);
+        responderMarkersRef.current[type] = marker;
+        bounds.extend([result.facility.lng, result.facility.lat]);
+
+        const layerId = `responder-route-${type}`;
+        map.addSource(layerId, {
+          type: 'geojson',
+          data: {
+            type: 'Feature',
+            properties: {},
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+            geometry: result.routeGeometry as any,
+          },
+        });
+        map.addLayer({
+          id: layerId,
+          type: 'line',
+          source: layerId,
+          paint: { 'line-color': color, 'line-width': 3, 'line-dasharray': [2, 1] },
+        });
+      }
+
+      map.fitBounds(bounds, { padding: 60, maxZoom: 15 });
+    };
+
+    // REAL BUG, FOUND AND FIXED: this used to gate on
+    // `map.isStyleLoaded() ? applyResponders() : map.once('load', applyResponders)`,
+    // copied from the map-initialization effect above where it's correct. It's
+    // wrong here: MapLibre's 'load' event fires exactly once per map instance,
+    // at initial style load. By the time this effect can ever run, `profile`
+    // is already set, meaning the map has already loaded once. But
+    // `isStyleLoaded()` can transiently read false any time sources are still
+    // fetching tiles — e.g. right after the previous click's `fitBounds` pans
+    // to a new area — and registering `once('load', ...)` at that moment
+    // waits for an event that will never fire again, silently dropping that
+    // click's marker/route forever. Confirmed live: clicking "Nearest Police
+    // Station" then "Nearest Fire Hall" only ever showed the police marker —
+    // the fire click's effect ran, hit this branch, and its callback never
+    // fired. Since the map is guaranteed already loaded by the time
+    // `responders` can be non-empty, this effect can just run directly.
+    applyResponders();
+  }, [responders, profile]);
 
   return (
     <div className="relative h-full w-full">
