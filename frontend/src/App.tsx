@@ -6,6 +6,7 @@ import {
   fetchPropertyRiskProfile,
   type FireHistoryResult,
   type FireRiskTier,
+  type FloodResult,
   type PropertyRiskProfile,
 } from './lib/api';
 
@@ -95,6 +96,64 @@ function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
   );
 }
 
+function FloodBadge({ flood }: { flood: FloodResult }) {
+  if (flood.available) {
+    const floodplainName = flood.features[0]?.floodplainName ?? 'unnamed study area';
+    return (
+      <InfoTooltip
+        trigger={
+          <span className="inline-flex cursor-help items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
+            Flood Plain: Yes
+          </span>
+        }
+      >
+        <p className="mb-2 text-[13px] font-semibold text-neutral-900">What this means</p>
+        <p className="mb-2.5">
+          This location falls inside a floodplain area formally designated in BC's official mapped floodplain
+          dataset. It's a direct match against a surveyed boundary — a{' '}
+          <strong className="text-neutral-900">yes/no check, not a computed score</strong> like the fire history
+          rating.
+        </p>
+
+        <p className="mb-2.5 rounded-md bg-amber-50 px-2 py-1.5">
+          Matched study area: <strong className="text-neutral-900">{floodplainName}</strong>
+        </p>
+
+        <p className="text-[11px] text-neutral-400">
+          Checked against the parcel's location plus a ~500m buffer (to absorb geocoding imprecision), tested as a
+          real polygon intersection, not just a bounding-box overlap. Source: "Mapped Floodplains in BC" — BC Data
+          Catalogue / BC Geographic Warehouse.
+        </p>
+      </InfoTooltip>
+    );
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span className="inline-flex cursor-help items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 text-xs font-medium text-neutral-500">
+          Flood Plain: No
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">What this means</p>
+      <p className="mb-2.5">
+        <strong className="text-neutral-900">"No" means no floodplain study was found here — not that the property
+        is confirmed flood-free.</strong> BC's mapped floodplain dataset only covers the ~130 areas where a formal
+        study has actually been done; it isn't a complete province-wide survey. An unstudied area and a
+        confirmed-clear area look identical in this data.
+      </p>
+
+      <p className="mb-2.5 rounded-md bg-neutral-50 px-2 py-1.5 text-neutral-600">Reason: {flood.reason}</p>
+
+      <p className="text-[11px] text-neutral-400">
+        Checked as a real polygon intersection against the parcel's location plus a ~500m buffer. Source: "Mapped
+        Floodplains in BC" — BC Data Catalogue / BC Geographic Warehouse.
+      </p>
+    </InfoTooltip>
+  );
+}
+
 export default function App() {
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
   const [loading, setLoading] = useState(false);
@@ -134,14 +193,7 @@ export default function App() {
         <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
           <div className="font-medium text-neutral-900">{profile.geocode.matchedName}</div>
           <div className="mt-1 flex flex-wrap gap-2">
-            {profile.flood.available ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
-                In a designated floodplain — {profile.flood.features[0]?.floodplainName ?? 'unnamed study area'}
-              </span>
-            ) : (
-              <NotAvailableBadge label="Flood" reason={profile.flood.reason} />
-            )}
-
+            <FloodBadge flood={profile.flood} />
             <FireHistoryBadge fireHistory={profile.fireHistory} />
           </div>
         </div>

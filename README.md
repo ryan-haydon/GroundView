@@ -13,6 +13,7 @@ This is milestone 1 of the MVP: prove the hardest part (real government connecto
   - Address search with a live autocomplete dropdown (debounced, arrow-key navigable) → calls the backend → renders the property on a map, with the floodplain polygon shaded if one exists, plus flood and fire-history badges.
   - A "Show floodplains" toggle renders every BC-designated floodplain visible in the current map view (a WMS overlay, same dataset as the flood connector) — not just the one polygon (if any) matching the searched property, so a user can see nearby floodplains while panning around.
   - Hovering the fire history badge shows a styled card (`InfoTooltip.tsx`, not the browser's native `title` tooltip) explaining the methodology: the threshold table, the specific property's numbers, and which tier they landed in — kept in sync by hand with the thresholds in `fireHistory.ts`.
+  - The flood badge is compact ("Flood Plain: Yes/No") with the same hover-card pattern. The "No" state keeps a visually distinct dashed/muted style and its hover card spells out that "No" means *no study on file*, not confirmed flood-free — the badge text alone can't carry that distinction, so the card has to.
 
 All four connectors are **free and keyless** — no API keys, no `.env` file needed for this milestone.
 
