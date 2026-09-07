@@ -13,13 +13,11 @@ interface RawGeolocatorResult {
   tag: string[];
 }
 
-/**
- * Geocodes a Canadian address via NRCan's Geolocator API — free, keyless.
- * Verified live: GET https://geolocator.api.geo.ca/?q=<address>&keys=locate,geonames
- * Returns a flat JSON array, not GeoJSON. NRCan is retiring the older
- * geolocation service in favour of this one; this is the current one.
- */
-export async function geocodeAddress(address: string): Promise<GeocodeResult> {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function queryGeolocator(address: string): Promise<RawGeolocatorResult[]> {
   const url = new URL(GEOLOCATOR_BASE);
   url.searchParams.set('q', address);
   url.searchParams.set('lang', 'en');
@@ -33,8 +31,45 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   }
 
   const results = (await res.json()) as RawGeolocatorResult[];
-  if (!Array.isArray(results) || results.length === 0) {
-    throw new Error(`No geocoding match for "${address}"`);
+  return Array.isArray(results) ? results : [];
+}
+
+/**
+ * Geocodes a Canadian address via NRCan's Geolocator API — free, keyless.
+ * Verified live: GET https://geolocator.api.geo.ca/?q=<address>&keys=locate,geonames
+ * Returns a flat JSON array, not GeoJSON. NRCan is retiring the older
+ * geolocation service in favour of this one; this is the current one.
+ *
+ * OBSERVED IN TESTING, NOT A RARE EDGE CASE: querying the exact same known-
+ * good address back to back returned empty results roughly 2 of 5 times,
+ * with no error status or rate-limit response — the API just silently
+ * returns []. Under sustained rapid-fire requests (as in load testing this
+ * connector) it also returned real 5xx errors, not just empty arrays.
+ * Retrying up to 3 times with backoff — on *either* failure mode — is a
+ * mitigation, not a fix. This is a real reliability gap in a free
+ * government service: before this goes near production, evaluate a
+ * fallback geocoder (e.g. the BC-scoped alternatives noted in the design
+ * brief) rather than trusting retries alone to cover it.
+ */
+export async function geocodeAddress(address: string): Promise<GeocodeResult> {
+  let results: RawGeolocatorResult[] = [];
+  let lastError: unknown;
+  const delaysMs = [0, 400, 900];
+
+  for (const delay of delaysMs) {
+    if (delay > 0) await sleep(delay);
+    try {
+      results = await queryGeolocator(address);
+      lastError = undefined;
+      if (results.length > 0) break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (results.length === 0) {
+    if (lastError) throw lastError;
+    throw new Error(`No geocoding match for "${address}" after 3 attempts`);
   }
 
   // The API returns candidates unranked for our purposes. Prefer a street-level

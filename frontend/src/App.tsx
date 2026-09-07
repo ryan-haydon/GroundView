@@ -1,7 +1,24 @@
 import { useState } from 'react';
 import { AddressSearch } from './components/AddressSearch';
 import { RiskMap } from './components/RiskMap';
-import { fetchPropertyRiskProfile, type PropertyRiskProfile } from './lib/api';
+import { fetchPropertyRiskProfile, type FireDangerClass, type PropertyRiskProfile } from './lib/api';
+
+// Colors match CWFIS's own published legend for this layer, not an invented scale.
+const FIRE_DANGER_STYLES: Record<FireDangerClass, string> = {
+  Low: 'bg-blue-100 text-blue-800',
+  Moderate: 'bg-green-100 text-green-800',
+  High: 'bg-yellow-100 text-yellow-800',
+  'Very High': 'bg-orange-100 text-orange-800',
+  Extreme: 'bg-red-100 text-red-800',
+};
+
+function NotAvailableBadge({ label, reason }: { label: string; reason: string }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 font-mono text-xs uppercase text-neutral-500">
+      {label} N/A — {reason}
+    </span>
+  );
+}
 
 export default function App() {
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
@@ -27,7 +44,7 @@ export default function App() {
       <header>
         <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
         <p className="text-sm text-neutral-500">
-          Milestone 1 — address to geocode to BC floodplain layer. One real connector, proven end to end.
+          Milestone 1 — address to geocode, plus two real connectors: BC floodplain data and CWFIS fire danger.
         </p>
       </header>
 
@@ -40,15 +57,24 @@ export default function App() {
       {profile && (
         <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
           <div className="font-medium text-neutral-900">{profile.geocode.matchedName}</div>
-          <div className="mt-1">
+          <div className="mt-1 flex flex-wrap gap-2">
             {profile.flood.available ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800">
                 In a designated floodplain — {profile.flood.features[0]?.floodplainName ?? 'unnamed study area'}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 font-mono text-xs uppercase text-neutral-500">
-                N/A — {profile.flood.reason}
+              <NotAvailableBadge label="Flood" reason={profile.flood.reason} />
+            )}
+
+            {profile.wildfire.available ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_DANGER_STYLES[profile.wildfire.dangerClass]}`}
+              >
+                Fire danger: {profile.wildfire.dangerClass} — as of{' '}
+                {new Date(profile.wildfire.asOf).toLocaleDateString('en-CA')}
               </span>
+            ) : (
+              <NotAvailableBadge label="Fire danger" reason={profile.wildfire.reason} />
             )}
           </div>
         </div>
