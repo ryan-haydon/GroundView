@@ -1,0 +1,25 @@
+import { Router } from 'express';
+import { geocodeAddress } from '../connectors/geocode.js';
+import { checkFloodplain } from '../connectors/flood.js';
+import type { PropertyRiskProfile } from '../types.js';
+
+export const propertyRouter = Router();
+
+propertyRouter.get('/property', async (req, res) => {
+  const address = req.query.address;
+  if (typeof address !== 'string' || address.trim().length === 0) {
+    res.status(400).json({ error: 'Query parameter "address" is required.' });
+    return;
+  }
+
+  try {
+    const geocode = await geocodeAddress(address);
+    const flood = await checkFloodplain(geocode.lat, geocode.lng);
+
+    const profile: PropertyRiskProfile = { address, geocode, flood };
+    res.json(profile);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
+    res.status(502).json({ error: message });
+  }
+});
