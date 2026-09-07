@@ -80,7 +80,7 @@ Zone codes are shown exactly as each city's own system returns them — never ma
 
 **A geocoding bug found via user testing, not proactively:** searching a real, existing address — "38054 Third Avenue, Squamish, British Columbia" — plotted the pin on Hemlock Avenue, an unrelated street. NRCan's Geolocator returns multiple `"locate"` candidates for an ambiguous or multi-token query, and they are **not sorted by relevance** — verified live, the array had "Third Avenue, Squamish, British Columbia" (the correct match) sitting third, behind "Hemlock Avenue, Squamish" and others. The old logic just took the first non-intersection result, silently trusting an ordering the API doesn't actually provide. Fixed in `geocode.ts` by extracting the street name (and locality, if given) from the query and preferring a candidate whose own name matches both — falling back to the old "first result" behaviour only when nothing in the response actually matches what was searched for.
 
-**The geocoder is unreliable in a way worth knowing about before you debug it as your own bug:** querying the exact same known-good address back to back returned an empty result roughly 2 times out of 5 in testing, with no error or rate-limit response — it just silently returns `[]`, and under rapid repeated requests it also returned real 5xx errors. `geocode.ts` retries up to 3 times with backoff on both failure modes, which brought 8/8 test runs to a real result, but that's a mitigation, not a guarantee. Before this goes near production, evaluate a fallback geocoder rather than trusting retries alone.
+**The geocoder is unreliable in a way worth knowing about before you debug it as your own bug:** querying the exact same known-good address back to back returned an empty result roughly 2 times out of 5 in testing, with no error or rate-limit response — it just silently returns `[]`, and under rapid repeated requests it also returned real 5xx errors. `geocode.ts` retries up to 3 times with backoff on both failure modes; if all 3 still come back empty, it falls through to a second live geocoder (Photon — the same service `autocomplete.ts` already uses for typeahead) rather than failing the whole lookup. Verified live end-to-end: temporarily pointing the NRCan URL at an unreachable host forced all 3 retries to fail, and the Photon fallback still resolved a real address correctly. The UI discloses when this happened ("Located via Photon...") rather than presenting a fallback result as if NRCan had answered — a **real bug was caught building this disclosure**: the fallback's own source string contains the word "NRCan" (in "...NRCan Geolocator returned no results"), which silently defeated a naive `.includes('NRCan')` check meant to detect the *opposite* case; fixed to `.startsWith('NRCan')`.
 
 ## Running it
 
@@ -107,9 +107,10 @@ Per the design brief's build plan, in rough order:
 1. ~~A static wildfire-hazard-potential layer to pair with CWFIS.~~ Done — see fire history above.
 2. ~~Zoning connectors, scoped to the six municipalities.~~ Done — see zoning above.
 3. **Real role screens.** This milestone is a bare proof, not the Agent/Homeowner UI from the brief — school catchment, walkability, comps are all still just mockup content.
-4. **The N/A and "No Zoning Data Available" states** from the brief aren't fully wired here — this milestone demonstrates the N/A cases inline in the results card rather than as the dashed `.na-pill` treatment designed in the brief.
-5. **A fallback geocoder**, given the reliability gap noted above.
-6. Everything in the brief's "Deferred to a later phase" section (Underwriter, Municipal, portfolio/radius) — intentionally still out of scope.
+4. ~~The N/A and "No Zoning Data Available" states, styled per the brief's dashed `.na-pill` treatment.~~ Done — every unavailable badge (fire history, crime, zoning) now shows a distinct dashed pill with the reason moved to its hover card, instead of cramming the reason into the badge's own text.
+5. ~~A fallback geocoder.~~ Done — see above.
+6. **Real role screens.** This milestone is still a single generic results view, not the role-picker + separate Agent/Homeowner layouts from the brief.
+7. Everything in the brief's "Deferred to a later phase" section (Underwriter, Municipal, portfolio/radius) — intentionally still out of scope.
 
 ## Design reference
 

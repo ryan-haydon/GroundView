@@ -41,6 +41,75 @@ function candidateStreetAndLocality(name: string): { street: string; locality: s
   return { street: (parts[0] ?? '').toLowerCase(), locality: parts.length > 1 ? parts[1].toLowerCase() : null };
 }
 
+const PHOTON_BASE = 'https://photon.komoot.io/api/';
+// Same BC bbox as autocomplete.ts's suggestion service — keeps a fallback
+// geocode from resolving to a same-named street outside the province.
+const PHOTON_BC_BBOX = '-139.06,48.30,-114.03,60.00';
+
+interface PhotonFeature {
+  properties: {
+    housenumber?: string;
+    street?: string;
+    city?: string;
+    state?: string;
+    countrycode?: string;
+    type?: string;
+  };
+  geometry: { type: string; coordinates: [number, number] };
+}
+
+/**
+ * Fallback geocode via Photon (the same service autocomplete.ts already
+ * uses for typeahead) — tried only after NRCan's Geolocator has exhausted
+ * all 3 retries above and still come back empty. NRCan's ~2-in-5 empty-
+ * result rate (see geocodeAddress's comment) is a real reliability gap in a
+ * free government service; rather than surfacing that as a dead-end error
+ * to the user, a second live geocoder is tried before giving up entirely.
+ * `source` on the returned result always says "Photon" when this path is
+ * used, never silently presented as if it came from NRCan — the whole point
+ * of tracking source per connector in this app is that a user can tell
+ * which service actually answered.
+ */
+async function queryPhotonFallback(address: string): Promise<GeocodeResult | null> {
+  const url = new URL(PHOTON_BASE);
+  url.searchParams.set('q', address);
+  url.searchParams.set('lang', 'en');
+  url.searchParams.set('limit', '5');
+  url.searchParams.set('bbox', PHOTON_BC_BBOX);
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), {
+      headers: { 'User-Agent': 'GroundView-dev/0.1 (local development build)' },
+    });
+  } catch {
+    return null;
+  }
+  if (!res.ok) return null;
+
+  const body = (await res.json()) as { features?: PhotonFeature[] };
+  const candidates = (body.features ?? []).filter(
+    (f) => f.properties.countrycode === 'CA' && f.properties.housenumber && f.properties.street,
+  );
+  const { street: queryStreet } = extractQueryStreetAndLocality(address);
+  const best =
+    candidates.find((f) => f.properties.street?.toLowerCase() === queryStreet) ?? candidates[0];
+  if (!best) return null;
+
+  const [lng, lat] = best.geometry.coordinates;
+  return {
+    query: address,
+    matchedName: [`${best.properties.housenumber} ${best.properties.street}`, best.properties.city, best.properties.state]
+      .filter(Boolean)
+      .join(', '),
+    lat,
+    lng,
+    province: best.properties.state ?? null,
+    category: best.properties.type === 'house' ? 'House' : (best.properties.type ?? null),
+    source: 'Photon (fallback — NRCan Geolocator returned no results)',
+  };
+}
+
 async function queryGeolocator(address: string): Promise<RawGeolocatorResult[]> {
   const url = new URL(GEOLOCATOR_BASE);
   url.searchParams.set('q', address);
@@ -70,10 +139,9 @@ async function queryGeolocator(address: string): Promise<RawGeolocatorResult[]> 
  * returns []. Under sustained rapid-fire requests (as in load testing this
  * connector) it also returned real 5xx errors, not just empty arrays.
  * Retrying up to 3 times with backoff — on *either* failure mode — is a
- * mitigation, not a fix. This is a real reliability gap in a free
- * government service: before this goes near production, evaluate a
- * fallback geocoder (e.g. the BC-scoped alternatives noted in the design
- * brief) rather than trusting retries alone to cover it.
+ * mitigation, not a fix. If all 3 retries still come back empty, this falls
+ * through to queryPhotonFallback below rather than failing the whole
+ * lookup — a second live geocoder, not just more retries against the first.
  */
 export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   let results: RawGeolocatorResult[] = [];
@@ -92,6 +160,8 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   }
 
   if (results.length === 0) {
+    const fallback = await queryPhotonFallback(address);
+    if (fallback) return fallback;
     if (lastError) throw lastError;
     throw new Error(`No geocoding match for "${address}" after 3 attempts`);
   }

@@ -41,11 +41,32 @@ const FIRE_HISTORY_THRESHOLDS: Array<{ tier: FireRiskTier; label: string }> = [
   { tier: 'High', label: 'over 300 ha/yr' },
 ];
 
-function NotAvailableBadge({ label, reason }: { label: string; reason: string }) {
+// The dashed pill is the visible "this is missing data" signal — deliberately
+// styled to look nothing like a real value badge, so an empty layer can't be
+// misread as "no risk" (per the design brief's own open question about this
+// exact confusion). The reason lives in the hover card, same interaction
+// pattern as every other badge in this row, rather than crammed into the
+// pill's own text.
+function NaPill({ text }: { text: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-neutral-300 px-2 py-0.5 font-mono text-xs uppercase text-neutral-500">
-      {label} N/A — {reason}
+    <span className="inline-block rounded-full border border-dashed border-neutral-300 bg-neutral-50 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-neutral-400">
+      {text}
     </span>
+  );
+}
+
+function NotAvailableBadge({ label, reason, pillText = 'N/A' }: { label: string; reason: string; pillText?: string }) {
+  return (
+    <InfoTooltip
+      trigger={
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-xs font-medium text-neutral-600">
+          {label}: <NaPill text={pillText} />
+        </span>
+      }
+    >
+      <p className="mb-1.5 text-[13px] font-semibold text-neutral-900">Why this isn't available</p>
+      <p className="text-neutral-600">{reason}</p>
+    </InfoTooltip>
   );
 }
 
@@ -247,7 +268,7 @@ function CrimeBadge({ crime }: { crime: CrimeResult }) {
 
 function ZoningBadge({ zoning }: { zoning: ZoningResult }) {
   if (!zoning.available) {
-    return <NotAvailableBadge label="Zoning" reason={zoning.reason} />;
+    return <NotAvailableBadge label="Zoning" reason={zoning.reason} pillText="No Zoning Data Available" />;
   }
 
   return (
@@ -405,6 +426,11 @@ export default function App() {
       {profile && (
         <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
           <div className="font-medium text-neutral-900">{profile.geocode.matchedName}</div>
+          {!profile.geocode.source.startsWith('NRCan') && (
+            <p className="mt-0.5 text-[11px] text-neutral-400">
+              Located via {profile.geocode.source} — the primary geocoder had no result for this address.
+            </p>
+          )}
           <div className="mt-1 flex flex-wrap gap-2">
             <FloodBadge flood={profile.flood} />
             <FireHistoryBadge fireHistory={profile.fireHistory} />
