@@ -16,6 +16,92 @@ import {
   type ZoningResult,
 } from './lib/api';
 
+// v1 per the design brief: agent and homeowner are the two lowest-
+// complexity roles, built first. Underwriter and municipal planner are real
+// designed roles too, deliberately deferred — see the brief's "Deferred to
+// a later phase" section — so they render as disabled cards below, not
+// omitted entirely.
+type Role = 'agent' | 'homeowner';
+
+function RoleCard({
+  title,
+  description,
+  selected,
+  disabled,
+  onClick,
+}: {
+  title: string;
+  description: string;
+  selected?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex flex-col items-start gap-1.5 rounded-lg border p-4 text-left transition ${
+        selected
+          ? 'border-teal-600 bg-teal-50 ring-1 ring-teal-600'
+          : disabled
+            ? 'cursor-not-allowed border-neutral-200 bg-neutral-50'
+            : 'border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50'
+      }`}
+    >
+      {disabled && (
+        <span className="rounded-full bg-neutral-200 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-neutral-500">
+          Coming later
+        </span>
+      )}
+      <span className={`text-sm font-semibold ${selected ? 'text-teal-900' : disabled ? 'text-neutral-400' : 'text-neutral-900'}`}>
+        {title}
+      </span>
+      <span className={`text-xs leading-snug ${disabled ? 'text-neutral-400' : 'text-neutral-500'}`}>{description}</span>
+    </button>
+  );
+}
+
+// The role picker is the router: everything downstream is the same lookup
+// (one PropertyRiskProfile), just weighted and laid out differently — see
+// RoleBadgeRow/DisclosureWatch/HomeownerInsights below for the actual
+// per-role emphasis.
+function RolePicker({ onSelect }: { onSelect: (role: Role) => void }) {
+  return (
+    <div className="mx-auto flex h-screen max-w-3xl flex-col justify-center gap-6 p-6">
+      <header>
+        <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
+        <p className="mt-1.5 text-sm text-neutral-500">
+          Real BC property-risk data — flood, fire history, crime, zoning, and emergency-response distance. Who's
+          this lookup for?
+        </p>
+      </header>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <RoleCard
+          title="Underwriter"
+          description="Full hazard detail, structural data, insurability indicators."
+          disabled
+        />
+        <RoleCard
+          title="Real Estate Agent"
+          description="Disclosure watch, zoning, and emergency-response distance."
+          onClick={() => onSelect('agent')}
+        />
+        <RoleCard
+          title="Homeowner / Buyer"
+          description="Plain-language safety snapshot for this address."
+          onClick={() => onSelect('homeowner')}
+        />
+        <RoleCard
+          title="Municipal Planner"
+          description="Jurisdiction-wide hazard exposure and infrastructure gaps."
+          disabled
+        />
+      </div>
+    </div>
+  );
+}
+
 // This scale is ours, not an official one — see fireHistory.ts for the
 // hand-set, empirically-checked-but-not-calibrated thresholds behind it.
 const FIRE_HISTORY_STYLES: Record<FireRiskTier, string> = {
@@ -302,6 +388,216 @@ function ZoningBadge({ zoning }: { zoning: ZoningResult }) {
   );
 }
 
+function DisclosureRow({
+  status,
+  label,
+  detail,
+}: {
+  status: 'flag' | 'note' | 'clear' | 'unknown';
+  label: string;
+  detail: string;
+}) {
+  const dotColor = {
+    flag: 'bg-amber-500',
+    note: 'bg-sky-500',
+    clear: 'bg-emerald-500',
+    unknown: 'bg-neutral-300',
+  }[status];
+  return (
+    <div className="flex items-center gap-2 py-1.5 text-xs">
+      <span className={`h-1.5 w-1.5 flex-none rounded-full ${dotColor}`} />
+      <span className="flex-1 text-neutral-700">{label}</span>
+      <span className="flex-none font-mono text-[10px] text-neutral-400">{detail}</span>
+    </div>
+  );
+}
+
+// Agent-specific layout: a disclosure-relevant reading of the same
+// flood/fire data every role sees, plus zoning. Comps deliberately show as
+// an explicit placeholder, not fabricated numbers — MLS®-sourced comps are
+// a real, licensed paid connector in the design brief's data model that
+// this build doesn't implement, and a wrong guess here is worse than an
+// honest "not built."
+function AgentPanel({ profile }: { profile: PropertyRiskProfile }) {
+  const fire = profile.fireHistory;
+  const flood = profile.flood;
+  const zoning = profile.zoning;
+
+  const fireRow: { status: 'flag' | 'clear' | 'unknown'; detail: string } = !fire.available
+    ? { status: 'unknown', detail: 'no data' }
+    : fire.tier === 'Elevated' || fire.tier === 'High'
+      ? { status: 'flag', detail: 'flag in writing (s.59)' }
+      : { status: 'clear', detail: 'no elevated concern' };
+
+  const floodRow: { status: 'flag' | 'note' | 'unknown'; detail: string } = !flood.available
+    ? { status: 'unknown', detail: 'no study on file' }
+    : { status: 'note', detail: 'not mandatory, worth noting' };
+
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <div>
+        <p className="mb-2 text-xs font-medium text-neutral-500">Disclosure Watch</p>
+        <div className="divide-y divide-neutral-100 rounded-md border border-neutral-200 bg-white px-3">
+          <DisclosureRow
+            status={fireRow.status}
+            label={`Wildfire history${fire.available ? `: ${fire.tier}` : ''}`}
+            detail={fireRow.detail}
+          />
+          <DisclosureRow
+            status={floodRow.status}
+            label={`Flood${flood.available ? ': in mapped floodplain' : ''}`}
+            detail={floodRow.detail}
+          />
+        </div>
+        <p className="mt-1.5 text-[11px] leading-snug text-neutral-400">
+          BC's Property Disclosure Statement isn't legally mandatory, but a licensee aware of a material latent
+          defect has an independent duty under the Real Estate Services Rules (s.59) to disclose it in writing.
+        </p>
+      </div>
+
+      <div>
+        <p className="mb-2 text-xs font-medium text-neutral-500">Zoning &amp; Development</p>
+        <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-xs">
+          {zoning.available ? (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1.5">
+                <span className="text-neutral-400">Current zoning</span>
+                <span className="text-right text-neutral-800">
+                  {zoning.zoneCode}
+                  {zoning.zoneDescription && ` — ${zoning.zoneDescription}`}
+                </span>
+              </div>
+              <p className="pt-1.5 text-[11px] leading-snug text-neutral-400">
+                BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
+                eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
+                {zoning.municipality} directly.
+              </p>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 py-1">
+              <NaPill text="No Zoning Data Available" />
+              <span className="text-[11px] text-neutral-400">{zoning.reason}</span>
+            </div>
+          )}
+        </div>
+
+        <p className="mb-2 mt-3 text-xs font-medium text-neutral-500">Comparable Sales</p>
+        <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 text-[11px] leading-snug text-neutral-400">
+          Requires a licensed MLS®-sourced comps feed — a real paid connector in this project's data model, not
+          implemented in this build.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type InsightTone = 'low' | 'moderate' | 'elevated';
+
+const INSIGHT_TONE_STYLES: Record<InsightTone, { border: string; value: string }> = {
+  low: { border: 'border-l-emerald-500', value: 'text-emerald-700' },
+  moderate: { border: 'border-l-amber-500', value: 'text-amber-700' },
+  elevated: { border: 'border-l-red-500', value: 'text-red-700' },
+};
+
+function insightToneFromFireTier(tier: FireRiskTier): InsightTone {
+  if (tier === 'Low') return 'low';
+  if (tier === 'Moderate') return 'moderate';
+  return 'elevated'; // Elevated or High
+}
+
+// Same 85/160 outer thresholds as crimeSeverityStyle's badge colouring, but
+// collapsed to 3 tones instead of 4 — this card grid uses the same
+// low/moderate/elevated vocabulary as the wildfire and flood cards next to
+// it, not the badge row's separate yellow/orange split.
+function insightToneFromCrimeScore(value: number): InsightTone {
+  if (value <= 85) return 'low';
+  if (value <= 160) return 'moderate';
+  return 'elevated';
+}
+
+function InsightCard({ label, value, tone, note }: { label: string; value: string; tone: InsightTone; note: string }) {
+  const styles = INSIGHT_TONE_STYLES[tone];
+  return (
+    <div className={`rounded-md border border-neutral-200 border-l-4 bg-white px-3 py-2.5 ${styles.border}`}>
+      <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
+      <p className={`mb-1 text-lg font-semibold ${styles.value}`}>{value}</p>
+      <p className="text-[11px] leading-snug text-neutral-500">{note}</p>
+    </div>
+  );
+}
+
+function UnavailableInsightCard({ label, reason }: { label: string; reason: string }) {
+  return (
+    <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5">
+      <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
+      <NaPill text="N/A" />
+      <p className="mt-1.5 text-[11px] leading-snug text-neutral-400">{reason}</p>
+    </div>
+  );
+}
+
+// Homeowner-specific layout: bigger, plain-language insight cards instead
+// of the agent view's compact badge row — matching the brief's explicit
+// homeowner treatment. No zoning here (matches the brief; zoning is an
+// agent/investor concern), and no valuation/walkability/earthquake cards —
+// those need connectors this build doesn't have, and a placeholder number
+// for a home's value would be a materially worse kind of guess than an
+// omitted card.
+function HomeownerPanel({ profile }: { profile: PropertyRiskProfile }) {
+  const fire = profile.fireHistory;
+  const flood = profile.flood;
+  const crime = profile.crime;
+  const showFiresmartTip = fire.available && (fire.tier === 'Elevated' || fire.tier === 'High');
+
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {fire.available ? (
+          <InsightCard
+            label="Wildfire"
+            value={fire.tier}
+            tone={insightToneFromFireTier(fire.tier)}
+            note={`${fire.fireCount} recorded fire${fire.fireCount === 1 ? '' : 's'} within ${fire.radiusKm} km since ${fire.recordStartYear}.`}
+          />
+        ) : (
+          <UnavailableInsightCard label="Wildfire" reason={fire.reason} />
+        )}
+
+        {flood.available ? (
+          <InsightCard
+            label="Flood"
+            value="In floodplain"
+            tone="elevated"
+            note="Falls inside a BC-mapped floodplain study area — see the map for the exact boundary."
+          />
+        ) : (
+          <UnavailableInsightCard label="Flood" reason={`${flood.reason} — not the same as confirmed flood-free.`} />
+        )}
+
+        {crime.available ? (
+          <InsightCard
+            label="Crime"
+            value={crime.severityIndex.toLocaleString()}
+            tone={insightToneFromCrimeScore(crime.severityIndex)}
+            note={`${crime.geographyName}, ${crime.year} Crime Severity Index — national baseline (2006) = 100.`}
+          />
+        ) : (
+          <UnavailableInsightCard label="Crime" reason={crime.reason} />
+        )}
+      </div>
+
+      {showFiresmartTip && (
+        <div className="mt-3 rounded-md bg-teal-50 px-3 py-2 text-[12px] leading-snug text-teal-900">
+          <strong>What this could mean for insurance:</strong> homes in wildfire-prone areas that follow FireSmart
+          Canada's Home Ignition Zone guidance — clearing flammable brush close to the structure — often qualify for
+          meaningfully better rates. This property's vegetation clearance isn't verified in public records; worth
+          checking before you shop for coverage.
+        </div>
+      )}
+    </div>
+  );
+}
+
 // A property's own risk badges come from BC/federal sources; these three
 // come from a different, on-demand dataset (BC First Responders, GeoBC) —
 // see FirstResponderResult in lib/api.ts for why they're fetched per click
@@ -356,6 +652,7 @@ function FirstResponderButton({
 }
 
 export default function App() {
+  const [role, setRole] = useState<Role | null>(null);
   const [profile, setProfile] = useState<PropertyRiskProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -407,14 +704,39 @@ export default function App() {
     }
   }
 
+  if (!role) {
+    return <RolePicker onSelect={setRole} />;
+  }
+
   return (
     <div className="mx-auto flex h-screen max-w-5xl flex-col gap-4 p-6">
-      <header>
-        <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
-        <p className="text-sm text-neutral-500">
-          Milestone 1 — address to geocode, plus real connectors: BC floodplain data, historical wildfire
-          frequency/severity, and Statistics Canada's Crime Severity Index.
-        </p>
+      <header className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
+          <p className="text-sm text-neutral-500">
+            Real BC property-risk data — flood, fire history, crime, zoning, and emergency-response distance.
+          </p>
+        </div>
+        <div className="flex flex-none items-center gap-2 pt-1">
+          <span
+            className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${
+              role === 'agent' ? 'border border-neutral-300 text-neutral-600' : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            {role === 'agent' ? 'Agent View' : 'Homeowner View'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setRole(null);
+              setProfile(null);
+              setActiveResponder(null);
+            }}
+            className="whitespace-nowrap text-xs text-neutral-400 underline hover:text-neutral-600"
+          >
+            Change role
+          </button>
+        </div>
       </header>
 
       <AddressSearch onSearch={handleSearch} loading={loading} />
@@ -431,12 +753,24 @@ export default function App() {
               Located via {profile.geocode.source} — the primary geocoder had no result for this address.
             </p>
           )}
-          <div className="mt-1 flex flex-wrap gap-2">
-            <FloodBadge flood={profile.flood} />
-            <FireHistoryBadge fireHistory={profile.fireHistory} />
-            <CrimeBadge crime={profile.crime} />
-            <ZoningBadge zoning={profile.zoning} />
-          </div>
+
+          {role === 'agent' ? (
+            <>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <FloodBadge flood={profile.flood} />
+                <FireHistoryBadge fireHistory={profile.fireHistory} />
+                <CrimeBadge crime={profile.crime} />
+                <ZoningBadge zoning={profile.zoning} />
+              </div>
+              <div className="mt-3 border-t border-neutral-100 pt-3">
+                <AgentPanel profile={profile} />
+              </div>
+            </>
+          ) : (
+            <div className="mt-2">
+              <HomeownerPanel profile={profile} />
+            </div>
+          )}
         </div>
       )}
 

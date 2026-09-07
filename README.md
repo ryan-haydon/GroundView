@@ -2,7 +2,7 @@
 
 Address in, real BC/federal data connectors, a map that shows what's actually known — and says N/A, honestly, for what isn't.
 
-This is milestone 1 of the MVP: prove the hardest part (real government connectors, with correct handling of missing and unreliable data) works end to end, before building out the full Agent/Homeowner UI from the design brief.
+This is milestone 1 of the MVP: prove the hardest part (real government connectors, with correct handling of missing and unreliable data) works end to end — now with the two v1 role screens from the design brief (Real Estate Agent and Homeowner/Buyer) actually wired up on top of it, not just a single generic results view.
 
 ## What's here
 
@@ -20,6 +20,10 @@ This is milestone 1 of the MVP: prove the hardest part (real government connecto
   - Hovering any badge shows a styled card (`InfoTooltip.tsx`, not the browser's native `title` tooltip) explaining the methodology — same pattern across flood, fire history, and crime, kept in sync by hand with the actual thresholds/logic in each connector.
   - The flood badge is compact ("Flood Plain: Yes/No"). The "No" state keeps a visually distinct dashed/muted style and its hover card spells out that "No" means *no study on file*, not confirmed flood-free — the badge text alone can't carry that distinction, so the card has to.
   - A "Zoning: {code}" badge shows the real zone code (and, where the source provides one, a plain-language classification) from whichever of Vancouver, Surrey, Burnaby, Richmond, Coquitlam, or Abbotsford the property falls in — N/A everywhere else, honestly, rather than guessing.
+  - **Role screens.** The app opens on a role picker (matching the brief's exact 4-card layout: Underwriter and Municipal Planner shown but disabled "Coming later," Agent and Homeowner selectable) instead of going straight to a search bar. Picking a role doesn't change what data loads — same `/api/property` call either way — only how it's laid out:
+    - **Agent view** keeps the compact badge row, plus a **Disclosure Watch** panel that reads the real flood/fire-history data through a disclosure lens (wildfire tier of Elevated or High is flagged "flag in writing (s.59)," citing BC's actual Real Estate Services Rules duty on a licensee aware of a material latent defect — the same regulatory point the design brief itself researched), a **Zoning & Development** panel (real zone code/description, plus a *general*, non-property-specific note about BC's Bill 44 SSMUH legislation — deliberately not a per-parcel eligibility claim, since verifying that needs a connector this build doesn't have), and an honestly-labelled **Comparable Sales** placeholder ("requires a licensed MLS® feed — not implemented in this build") rather than fabricated sold prices.
+    - **Homeowner view** replaces the badge row with 3 larger, colour-coded insight cards (Wildfire/Flood/Crime — the same 3 real data sources, no invented earthquake/walkability/valuation cards for connectors that don't exist), plus a FireSmart Canada insurance tip that only appears when wildfire history is actually Elevated or High.
+    - Both views keep the map, the floodplain/crime overlay toggles, and the emergency-response-distance buttons — those aren't role-specific data in this build.
 
 All connectors are **free and keyless** — no API keys, no `.env` file needed for this milestone.
 
@@ -106,10 +110,10 @@ Per the design brief's build plan, in rough order:
 
 1. ~~A static wildfire-hazard-potential layer to pair with CWFIS.~~ Done — see fire history above.
 2. ~~Zoning connectors, scoped to the six municipalities.~~ Done — see zoning above.
-3. **Real role screens.** This milestone is a bare proof, not the Agent/Homeowner UI from the brief — school catchment, walkability, comps are all still just mockup content.
-4. ~~The N/A and "No Zoning Data Available" states, styled per the brief's dashed `.na-pill` treatment.~~ Done — every unavailable badge (fire history, crime, zoning) now shows a distinct dashed pill with the reason moved to its hover card, instead of cramming the reason into the badge's own text.
-5. ~~A fallback geocoder.~~ Done — see above.
-6. **Real role screens.** This milestone is still a single generic results view, not the role-picker + separate Agent/Homeowner layouts from the brief.
+3. ~~The N/A and "No Zoning Data Available" states, styled per the brief's dashed `.na-pill` treatment.~~ Done — every unavailable badge (fire history, crime, zoning) now shows a distinct dashed pill with the reason moved to its hover card, instead of cramming the reason into the badge's own text.
+4. ~~A fallback geocoder.~~ Done — see above.
+5. ~~Real role screens — a role picker plus separate Agent/Homeowner layouts.~~ Done — see "Role screens" above. Deliberately scoped to data this build actually has: no fabricated comps, schools, walkability, or valuation numbers standing in for connectors that don't exist yet.
+6. **Schools, walkability, and valuation/comps connectors** — named in the brief as genuinely valuable v1 signals (school catchment + Fraser Institute ratings, an OSM-computed walkability index, MLS®-sourced comps) but not built yet; the Agent and Homeowner views above have real placeholders for where these will slot in once they exist, rather than faked numbers.
 7. Everything in the brief's "Deferred to a later phase" section (Underwriter, Municipal, portfolio/radius) — intentionally still out of scope.
 
 ## Design reference
