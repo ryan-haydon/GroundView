@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AddressSearch } from './components/AddressSearch';
 import { InfoTooltip } from './components/InfoTooltip';
 import { RiskMap } from './components/RiskMap';
@@ -556,14 +556,16 @@ function DisclosureRow({
   );
 }
 
-// A compact kv-row for the Agent view's Zoning & Development panel — matches
+// A compact kv-row for the Agent view's Zoning & Development card — matches
 // the design brief's placement of "Walkability Index" as one more line under
 // zoning. The Homeowner view shows the same WalkabilityResult as a full
 // badge instead (WalkabilityBadge above), matching that view's badge-row
-// format for every other property attribute.
+// format for every other property attribute. No border of its own — the
+// card it lives in wraps every row in one shared divide-y list instead, so
+// there's never a dangling border under whichever row happens to be last.
 function WalkabilityRow({ walkability, loading }: { walkability: WalkabilityResult | null; loading: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1.5">
+    <div className="flex items-center justify-between gap-2 py-1.5">
       <span className="text-neutral-400">Walkability Index</span>
       {loading || !walkability ? (
         <span className="text-right text-[11px] text-neutral-400">Checking…</span>
@@ -576,24 +578,40 @@ function WalkabilityRow({ walkability, loading }: { walkability: WalkabilityResu
   );
 }
 
-// Agent-specific layout: a disclosure-relevant reading of the same
-// flood/fire data every role sees, plus zoning. Comps deliberately show as
-// an explicit placeholder, not fabricated numbers — MLS®-sourced comps are
-// a real, licensed paid connector in the design brief's data model that
-// this build doesn't implement, and a wrong guess here is worse than an
-// honest "not built."
-function AgentPanel({
-  profile,
-  walkability,
-  walkabilityLoading,
-}: {
-  profile: PropertyRiskProfile;
-  walkability: WalkabilityResult | null;
-  walkabilityLoading: boolean;
-}) {
+// A sidebar card's title plus an optional "ⓘ" trigger for the same styled
+// hover card used everywhere else in this app (InfoTooltip) — keeps each
+// card's own body down to just the numbers/status a reader scans for, with
+// the explanatory prose one hover away instead of printed inline. Used by
+// every card in the Agent view's sidebar.
+function PanelHeading({ title, info }: { title: string; info?: ReactNode }) {
+  return (
+    <div className="mb-2 flex items-center justify-between gap-1.5">
+      <p className="text-xs font-medium text-neutral-500">{title}</p>
+      {info && (
+        <InfoTooltip
+          align="right"
+          trigger={
+            <span className="flex h-3.5 w-3.5 cursor-help items-center justify-center rounded-full border border-neutral-300 text-[9px] font-semibold leading-none text-neutral-400 hover:border-neutral-400 hover:text-neutral-600">
+              i
+            </span>
+          }
+        >
+          {info}
+        </InfoTooltip>
+      )}
+    </div>
+  );
+}
+
+// A disclosure-relevant reading of the same flood/fire data every role
+// sees. The "why" (BC's Property Disclosure Statement / Real Estate
+// Services Rules s.59) lives behind the heading's info icon instead of as
+// printed body text — this card sits in a narrow sidebar next to the map,
+// where a full paragraph would either wrap awkwardly or crowd the rows a
+// reader actually scans.
+function DisclosureWatchCard({ profile }: { profile: PropertyRiskProfile }) {
   const fire = profile.fireHistory;
   const flood = profile.flood;
-  const zoning = profile.zoning;
 
   const fireRow: { status: 'flag' | 'clear' | 'unknown'; detail: string } = !fire.available
     ? { status: 'unknown', detail: 'no data' }
@@ -606,104 +624,140 @@ function AgentPanel({
     : { status: 'note', detail: 'not mandatory, worth noting' };
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      <div>
-        <p className="mb-2 text-xs font-medium text-neutral-500">Disclosure Watch</p>
-        <div className="divide-y divide-neutral-100 rounded-md border border-neutral-200 bg-white px-3">
-          <DisclosureRow
-            status={fireRow.status}
-            label={`Wildfire history${fire.available ? `: ${fire.tier}` : ''}`}
-            detail={fireRow.detail}
-          />
-          <DisclosureRow
-            status={floodRow.status}
-            label={`Flood${flood.available ? ': in mapped floodplain' : ''}`}
-            detail={floodRow.detail}
-          />
-        </div>
-        <p className="mt-1.5 text-[11px] leading-snug text-neutral-400">
-          BC's Property Disclosure Statement isn't legally mandatory, but a licensee aware of a material latent
-          defect has an independent duty under the Real Estate Services Rules (s.59) to disclose it in writing.
-        </p>
-      </div>
-
-      <div>
-        <p className="mb-2 text-xs font-medium text-neutral-500">Zoning &amp; Development</p>
-        <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-xs">
-          {zoning.available ? (
-            <>
-              <div className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1.5">
-                <span className="text-neutral-400">Current zoning</span>
-                <span className="text-right text-neutral-800">
-                  {zoning.zoneCode}
-                  {zoning.zoneDescription && ` — ${zoning.zoneDescription}`}
-                </span>
-              </div>
-              <WalkabilityRow walkability={walkability} loading={walkabilityLoading} />
-              <p className="pt-1.5 text-[11px] leading-snug text-neutral-400">
-                BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
-                eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
-                {zoning.municipality} directly.
-              </p>
-            </>
-          ) : (
-            <div className="flex items-center gap-2 py-1">
-              <NaPill text="No Zoning Data Available" />
-              <span className="text-[11px] text-neutral-400">{zoning.reason}</span>
-            </div>
-          )}
-        </div>
-
-        <p className="mb-2 mt-3 text-xs font-medium text-neutral-500">Comparable Sales</p>
-        <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2 text-[11px] leading-snug text-neutral-400">
-          Requires a licensed MLS®-sourced comps feed — a real paid connector in this project's data model, not
-          implemented in this build.
-        </div>
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5">
+      <PanelHeading
+        title="Disclosure Watch"
+        info={
+          <p className="text-neutral-600">
+            BC's Property Disclosure Statement isn't legally mandatory, but a licensee aware of a material latent
+            defect has an independent duty under the Real Estate Services Rules (s.59) to disclose it in writing.
+          </p>
+        }
+      />
+      <div className="divide-y divide-neutral-100">
+        <DisclosureRow
+          status={fireRow.status}
+          label={`Wildfire history${fire.available ? `: ${fire.tier}` : ''}`}
+          detail={fireRow.detail}
+        />
+        <DisclosureRow
+          status={floodRow.status}
+          label={`Flood${flood.available ? ': in mapped floodplain' : ''}`}
+          detail={floodRow.detail}
+        />
       </div>
     </div>
   );
 }
 
-// Homeowner-specific layout: same badge-row-with-hover-card format as the
-// Agent view (FloodBadge/FireHistoryBadge/CrimeBadge, reused as-is) instead
-// of a separate card design — one visual language for "what does this
-// number mean" across both roles. Zoning is deliberately left out here (per
-// the design brief; zoning is an agent/investor concern) and Walkability
-// takes its place, via its own badge since it fetches separately and needs
-// a transient loading state the other badges don't. No valuation/earthquake
-// badges either — those need connectors this build doesn't have, and a
-// placeholder number for a home's value would be a materially worse kind of
-// guess than an omitted badge.
-function HomeownerPanel({
-  profile,
+// Comps deliberately show as an explicit placeholder, not fabricated
+// numbers — MLS®-sourced comps are a real, licensed paid connector in the
+// design brief's data model that this build doesn't implement, and a wrong
+// guess here is worse than an honest "not built." Same NaPill + info-icon
+// pattern as NotAvailableBadge, just without a WalkabilityResult/etc. to
+// key off of — this one's unavailable by design, not by a failed query.
+function ComparableSalesCard() {
+  return (
+    <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5">
+      <PanelHeading
+        title="Comparable Sales"
+        info={
+          <p className="text-neutral-600">
+            Requires a licensed MLS®-sourced comps feed — a real paid connector in this project's data model, not
+            implemented in this build.
+          </p>
+        }
+      />
+      <NaPill text="Not Available" />
+    </div>
+  );
+}
+
+function ZoningDevelopmentCard({
+  zoning,
   walkability,
   walkabilityLoading,
 }: {
-  profile: PropertyRiskProfile;
+  zoning: ZoningResult;
   walkability: WalkabilityResult | null;
   walkabilityLoading: boolean;
 }) {
-  const fire = profile.fireHistory;
-  const showFiresmartTip = fire.available && (fire.tier === 'Elevated' || fire.tier === 'High');
-
   return (
-    <div>
-      <div className="flex flex-wrap gap-2">
-        <FloodBadge flood={profile.flood} />
-        <FireHistoryBadge fireHistory={profile.fireHistory} />
-        <SeismicBadge seismic={profile.seismic} />
-        <CrimeBadge crime={profile.crime} />
-        <WalkabilityBadge walkability={walkability} loading={walkabilityLoading} />
-      </div>
-
-      {showFiresmartTip && (
-        <div className="mt-3 rounded-md bg-teal-50 px-3 py-2 text-[12px] leading-snug text-teal-900">
-          <strong>What this could mean for insurance:</strong> homes in wildfire-prone areas that follow FireSmart
-          Canada's Home Ignition Zone guidance — clearing flammable brush close to the structure — often qualify for
-          meaningfully better rates. This property's vegetation clearance isn't verified in public records; worth
-          checking before you shop for coverage.
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-xs">
+      <PanelHeading
+        title="Zoning & Development"
+        info={
+          zoning.available ? (
+            <p className="text-neutral-600">
+              BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
+              eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
+              {zoning.municipality} directly.
+            </p>
+          ) : undefined
+        }
+      />
+      {zoning.available ? (
+        <div className="divide-y divide-neutral-100">
+          <div className="flex items-center justify-between gap-2 py-1.5">
+            <span className="text-neutral-400">Current zoning</span>
+            <span className="text-right text-neutral-800">
+              {zoning.zoneCode}
+              {zoning.zoneDescription && ` — ${zoning.zoneDescription}`}
+            </span>
+          </div>
+          <WalkabilityRow walkability={walkability} loading={walkabilityLoading} />
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 py-1">
+          <NaPill text="No Zoning Data Available" />
+          <span className="text-[11px] text-neutral-400">{zoning.reason}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+// Same three "nearest ___" buttons as before, just stacked vertically for
+// the sidebar column instead of side-by-side — a narrow column reads better
+// as a list than as flex-wrapped buttons fighting for width.
+function EmergencyResponseCard({
+  activeResponder,
+  responderLoading,
+  onFindResponder,
+}: {
+  activeResponder: { type: FirstResponderType; result: FirstResponderResult } | null;
+  responderLoading: FirstResponderType | null;
+  onFindResponder: (type: FirstResponderType) => void;
+}) {
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5">
+      <p className="mb-2 text-xs font-medium text-neutral-500">Emergency Response Distance</p>
+      <div className="flex flex-col gap-2.5">
+        {FIRST_RESPONDER_TYPES.map((type) => (
+          <FirstResponderButton
+            key={type}
+            type={type}
+            loading={responderLoading === type}
+            result={activeResponder?.type === type ? activeResponder.result : undefined}
+            onClick={() => onFindResponder(type)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Homeowner-only: the badge row's Fire History tier already says "Elevated"
+// or "High" in plain sight, so this only adds the one piece of context a
+// badge can't — what an elevated tier might mean for insurance shopping.
+function FireSmartTip({ fireHistory }: { fireHistory: FireHistoryResult }) {
+  if (!fireHistory.available || (fireHistory.tier !== 'Elevated' && fireHistory.tier !== 'High')) return null;
+  return (
+    <div className="mt-3 rounded-md bg-teal-50 px-3 py-2 text-[12px] leading-snug text-teal-900">
+      <strong>What this could mean for insurance:</strong> homes in wildfire-prone areas that follow FireSmart
+      Canada's Home Ignition Zone guidance — clearing flammable brush close to the structure — often qualify for
+      meaningfully better rates. This property's vegetation clearance isn't verified in public records; worth
+      checking before you shop for coverage.
     </div>
   );
 }
@@ -838,7 +892,7 @@ export default function App() {
   }
 
   return (
-    <div className="mx-auto flex h-screen max-w-5xl flex-col gap-4 p-6">
+    <div className="mx-auto flex h-screen max-w-6xl flex-col gap-4 p-6">
       <header className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-neutral-900">GroundView</h1>
@@ -875,7 +929,7 @@ export default function App() {
       )}
 
       {profile && (
-        <div className="rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
+        <div className="flex-none rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
           <div className="font-medium text-neutral-900">{profile.geocode.matchedName}</div>
           {!profile.geocode.source.startsWith('NRCan') && (
             <p className="mt-0.5 text-[11px] text-neutral-400">
@@ -883,47 +937,70 @@ export default function App() {
             </p>
           )}
 
-          {role === 'agent' ? (
-            <>
-              <div className="mt-1 flex flex-wrap gap-2">
-                <FloodBadge flood={profile.flood} />
-                <FireHistoryBadge fireHistory={profile.fireHistory} />
-                <SeismicBadge seismic={profile.seismic} />
-                <CrimeBadge crime={profile.crime} />
-                <ZoningBadge zoning={profile.zoning} />
-              </div>
-              <div className="mt-3 border-t border-neutral-100 pt-3">
-                <AgentPanel profile={profile} walkability={walkability} walkabilityLoading={walkabilityLoading} />
-              </div>
-            </>
-          ) : (
-            <div className="mt-2">
-              <HomeownerPanel profile={profile} walkability={walkability} walkabilityLoading={walkabilityLoading} />
-            </div>
-          )}
-        </div>
-      )}
-
-      {profile && (
-        <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
-          <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
-          <div className="flex flex-wrap gap-4">
-            {FIRST_RESPONDER_TYPES.map((type) => (
-              <FirstResponderButton
-                key={type}
-                type={type}
-                loading={responderLoading === type}
-                result={activeResponder?.type === type ? activeResponder.result : undefined}
-                onClick={() => handleFindResponder(type)}
-              />
-            ))}
+          <div className="mt-2 flex flex-wrap gap-2">
+            <FloodBadge flood={profile.flood} />
+            <FireHistoryBadge fireHistory={profile.fireHistory} />
+            <SeismicBadge seismic={profile.seismic} />
+            <CrimeBadge crime={profile.crime} />
+            {role === 'agent' ? (
+              <ZoningBadge zoning={profile.zoning} />
+            ) : (
+              <WalkabilityBadge walkability={walkability} loading={walkabilityLoading} />
+            )}
           </div>
+
+          {role === 'homeowner' && <FireSmartTip fireHistory={profile.fireHistory} />}
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
-        <RiskMap profile={profile} responder={activeResponder} />
-      </div>
+      {profile &&
+        (role === 'agent' ? (
+          // The map is the primary surface for this view — everything else
+          // (disclosure, zoning, comps, emergency response) is reference
+          // detail that lives beside it in a scrollable sidebar, not stacked
+          // above it pushing it down to a sliver. See PanelHeading for how
+          // each card keeps its explanatory prose out of the way too.
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
+            <div className="min-h-0 overflow-hidden rounded-lg border border-neutral-200 lg:col-span-2">
+              <RiskMap profile={profile} responder={activeResponder} />
+            </div>
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5 lg:col-span-1">
+              <EmergencyResponseCard
+                activeResponder={activeResponder}
+                responderLoading={responderLoading}
+                onFindResponder={handleFindResponder}
+              />
+              <DisclosureWatchCard profile={profile} />
+              <ZoningDevelopmentCard
+                zoning={profile.zoning}
+                walkability={walkability}
+                walkabilityLoading={walkabilityLoading}
+              />
+              <ComparableSalesCard />
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex-none rounded-md border border-neutral-200 bg-white px-3 py-2">
+              <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
+              <div className="flex flex-wrap gap-4">
+                {FIRST_RESPONDER_TYPES.map((type) => (
+                  <FirstResponderButton
+                    key={type}
+                    type={type}
+                    loading={responderLoading === type}
+                    result={activeResponder?.type === type ? activeResponder.result : undefined}
+                    onClick={() => handleFindResponder(type)}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
+              <RiskMap profile={profile} responder={activeResponder} />
+            </div>
+          </>
+        ))}
     </div>
   );
 }
