@@ -286,6 +286,115 @@ async function lookupVictoria(rawQuery: string): Promise<AssessedValueResult> {
   };
 }
 
+const SURREY_DATASET_URL =
+  'https://services5.arcgis.com/YRpe0VKTJytZSSIB/arcgis/rest/services/property%20detail%20list/FeatureServer/0/query';
+const SURREY_SOURCE_LABEL = 'City of Surrey Open Data Portal — "Property Detail List" (BC Assessment via the City)';
+
+interface SurreyRecord {
+  GROSS_LAND: number | null;
+  GROSS_IMPROVEMENTS: number | null;
+  GROSS_ASSESSMENT: number | null;
+}
+
+/**
+ * Assessed value for Surrey single-family/non-strata properties only — same
+ * reasoning as Vancouver and Victoria above. Surrey's HOUSE/STREET/UNIT
+ * fields are as cleanly separated as Victoria's (`UNIT` populated only on
+ * strata records, confirmed live), and `LOT_TYPE` has exactly 3 real values
+ * checked live — `Standard Lot`, `Standard Strata`, `Bareland Strata` — so
+ * this matches on the allow-list value `Standard Lot` rather than trying to
+ * exclude every strata spelling. No GENERAL/SCHOOL-style row duplication
+ * like Victoria's dataset (confirmed live: a single-family HOUSE+STREET
+ * match returns exactly one row), so no folio-grouping/summing needed here.
+ *
+ * ONE REAL QUIRK FOUND LIVE: `STREET` values are mixed-case as typed by the
+ * City ("170A St", "Woodcrest Pl"), not all-caps like Vancouver/Victoria's
+ * — this dataset's SQL backend supports `UPPER()` in `where` clauses
+ * (confirmed live), so matching compares `UPPER(STREET)` against this
+ * connector's already-uppercased normalized street name instead of
+ * requiring an exact-case match.
+ *
+ * This dataset has no per-record assessment year field (unlike Vancouver's
+ * `tax_assessment_year`/Victoria's `taxyear`) — its own title, "current
+ * year 2026," is the only source for it, hardcoded below. Revisit this
+ * (and the dataset URL, if Surrey publishes a new one per year the way
+ * Victoria does) when 2026 rolls over.
+ */
+async function lookupSurrey(rawQuery: string): Promise<AssessedValueResult> {
+  const parsed = parseCivicAndStreet(rawQuery);
+  if (!parsed || !/^\d+$/.test(parsed.civicNumber)) {
+    return {
+      available: false,
+      reason: 'Could not identify a civic number and street name from the searched address',
+      source: SURREY_SOURCE_LABEL,
+    };
+  }
+
+  const url = new URL(SURREY_DATASET_URL);
+  url.searchParams.set(
+    'where',
+    `HOUSE=${Number(parsed.civicNumber)} AND UPPER(STREET)=${sqlStringLiteral(parsed.streetName)} AND LOT_TYPE='Standard Lot'`,
+  );
+  url.searchParams.set('outFields', 'GROSS_LAND,GROSS_IMPROVEMENTS,GROSS_ASSESSMENT');
+  url.searchParams.set('f', 'json');
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString());
+  } catch {
+    return { available: false, reason: 'City of Surrey Open Data service is unreachable', source: SURREY_SOURCE_LABEL };
+  }
+  if (!res.ok) {
+    return {
+      available: false,
+      reason: `City of Surrey Open Data service returned ${res.status}`,
+      source: SURREY_SOURCE_LABEL,
+    };
+  }
+
+  const body = (await res.json()) as { features?: Array<{ attributes: SurreyRecord }>; error?: { message: string } };
+  if (body.error) {
+    return { available: false, reason: body.error.message, source: SURREY_SOURCE_LABEL };
+  }
+  const rows = (body.features ?? []).map((f) => f.attributes);
+  if (rows.length === 0) {
+    return {
+      available: false,
+      reason: `No non-strata assessment record found for ${parsed.civicNumber} ${parsed.streetName}`,
+      source: SURREY_SOURCE_LABEL,
+    };
+  }
+  if (rows.length !== 1) {
+    return {
+      available: false,
+      reason: `${rows.length} separate assessment records found for this address — can't identify a single property`,
+      source: SURREY_SOURCE_LABEL,
+    };
+  }
+
+  const record = rows[0];
+  const landValue = record.GROSS_LAND ?? 0;
+  const improvementValue = record.GROSS_IMPROVEMENTS ?? 0;
+  const totalValue = record.GROSS_ASSESSMENT ?? landValue + improvementValue;
+  if (totalValue === 0) {
+    return {
+      available: false,
+      reason: 'This property has not yet been assessed (e.g. new construction or a recent subdivision)',
+      source: SURREY_SOURCE_LABEL,
+    };
+  }
+
+  return {
+    available: true,
+    totalValue,
+    landValue,
+    improvementValue,
+    assessmentYear: '2026',
+    yearBuilt: null, // Not provided by this dataset.
+    source: SURREY_SOURCE_LABEL,
+  };
+}
+
 interface Municipality {
   name: string;
   matches: (matchedName: string) => boolean;
@@ -303,24 +412,29 @@ const MUNICIPALITIES: Municipality[] = [
     matches: (n) => /victoria/i.test(n),
     lookup: lookupVictoria,
   },
+  {
+    name: 'Surrey',
+    matches: (n) => /surrey/i.test(n),
+    lookup: lookupSurrey,
+  },
 ];
 
-const OUT_OF_SCOPE_SOURCE_LABEL = 'Municipal open-data portals (Vancouver, Victoria)';
+const OUT_OF_SCOPE_SOURCE_LABEL = 'Municipal open-data portals (Vancouver, Victoria, Surrey)';
 
 /**
  * Assessed value, scoped to municipalities that publish their own
  * BC-Assessment-sourced open data with clean enough address fields to match
- * against — currently Vancouver and Victoria. Which municipality to try is
- * decided from the geocoder's own matchedName, same dispatch pattern as
- * zoning.ts. An address outside both returns available:false immediately,
- * no external calls made.
+ * against — currently Vancouver, Victoria, and Surrey. Which municipality to
+ * try is decided from the geocoder's own matchedName, same dispatch pattern
+ * as zoning.ts. An address outside all of them returns available:false
+ * immediately, no external calls made.
  */
 export async function checkAssessedValue(query: string, matchedName: string): Promise<AssessedValueResult> {
   const municipality = MUNICIPALITIES.find((m) => m.matches(matchedName));
   if (!municipality) {
     return {
       available: false,
-      reason: 'Assessed value data is only available for Vancouver and Victoria',
+      reason: 'Assessed value data is only available for Vancouver, Victoria, and Surrey',
       source: OUT_OF_SCOPE_SOURCE_LABEL,
     };
   }
