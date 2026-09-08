@@ -6,6 +6,7 @@ import { checkSeismic } from '../connectors/seismic.js';
 import { checkCrimeSeverity } from '../connectors/crime.js';
 import { checkZoning } from '../connectors/zoning.js';
 import { checkAssessedValue } from '../connectors/assessedValue.js';
+import { findNearbySchools } from '../connectors/schools.js';
 import type { PropertyRiskProfile } from '../types.js';
 
 export const propertyRouter = Router();
@@ -30,6 +31,9 @@ propertyRouter.get('/property', async (req, res) => {
       checkZoning(geocode.matchedName, geocode.lat, geocode.lng),
       checkAssessedValue(geocode.query, geocode.matchedName),
     ]);
+    // Pure local lookup against bundled data, no network call — doesn't
+    // need a spot in the Promise.all above.
+    const schools = findNearbySchools(geocode.lat, geocode.lng);
 
     const profile: PropertyRiskProfile = {
       address,
@@ -40,6 +44,7 @@ propertyRouter.get('/property', async (req, res) => {
       crime,
       zoning,
       assessedValue,
+      schools,
     };
     res.json(profile);
   } catch (err) {

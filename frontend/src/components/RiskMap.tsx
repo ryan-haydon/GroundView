@@ -10,6 +10,7 @@ import {
   type AssessedValueResult,
   type FirstResponderResult,
   type FirstResponderType,
+  type NearbySchool,
   type PropertyRiskProfile,
 } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
@@ -118,6 +119,14 @@ const CRIME_OVERLAY_LAYERS = [
   CRIME_OVERLAY_OUTLINE_LAYER,
 ];
 
+// Small dots, not full Markers like the property/first-responder pins —
+// there can be a few dozen of these within a single search's radius, and a
+// GeoJSON circle layer (same pattern as the crime overlay above) renders
+// that far more cheaply than that many individual Marker DOM elements.
+const SCHOOLS_SOURCE = 'schools';
+const SCHOOLS_LAYER = 'schools-circle';
+const SCHOOLS_COLOR = '#7C3AED';
+
 export function RiskMap({ profile, responder }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -126,14 +135,22 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
   const crimeOverlayPopupRef = useRef<maplibregl.Popup | null>(null);
   const crimeOverlayLoadedRef = useRef(false);
   const floodplainPopupRef = useRef<maplibregl.Popup | null>(null);
+  const schoolsPopupRef = useRef<maplibregl.Popup | null>(null);
   // Mirrors showFloodplains for the map's click handler below, which is
   // registered once at map creation — a plain closure over the state value
   // would go stale after the first toggle.
   const showFloodplainsRef = useRef(false);
+  // Same reason, plus one more: the schools source/layer itself gets
+  // removed and re-added on every new property search (see the [profile]
+  // effect below), so this also carries the user's toggle choice forward
+  // across searches — a fresh layer is added already showing/hidden to
+  // match, rather than resetting to hidden on every search.
+  const showSchoolsRef = useRef(false);
   const [showFloodplains, setShowFloodplains] = useState(false);
   const [showCrimeOverlay, setShowCrimeOverlay] = useState(false);
   const [crimeOverlayLoading, setCrimeOverlayLoading] = useState(false);
   const [crimeOverlayError, setCrimeOverlayError] = useState<string | null>(null);
+  const [showSchools, setShowSchools] = useState(false);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -209,6 +226,36 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
       );
     });
 
+    // Registered once here, by layer id, rather than inside the [profile]
+    // effect that actually creates/recreates the SCHOOLS_LAYER source and
+    // layer on every search — re-registering there on every search would
+    // stack a new duplicate listener each time. MapLibre's layer-scoped
+    // event bindings key off the layer id string, not the layer object, so
+    // this keeps working across that layer being removed and re-added.
+    map.on('mouseenter', SCHOOLS_LAYER, () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', SCHOOLS_LAYER, () => {
+      map.getCanvas().style.cursor = '';
+    });
+    map.on('click', SCHOOLS_LAYER, (e) => {
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const { name, type, level, address, distanceKm } = feature.properties as NearbySchool;
+      schoolsPopupRef.current?.remove();
+      schoolsPopupRef.current = new maplibregl.Popup({ offset: 8 })
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font:12px system-ui;line-height:1.4;max-width:220px">` +
+            `<strong>${name}</strong><br/>` +
+            `${type} · ${level}<br/>` +
+            `${address}<br/>` +
+            `<span style="color:#78716c">${distanceKm} km away (straight-line)</span>` +
+            `</div>`,
+        )
+        .addTo(map);
+    });
+
     // REAL BUG, FOUND AND FIXED: MapLibre sizes its internal canvas once at
     // creation and only re-measures on the window's own resize event — it
     // has no way to know the *container* div changed size for some other
@@ -241,6 +288,19 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     map.setLayoutProperty(FLOODPLAIN_WMS_LAYER, 'visibility', 'none');
     showFloodplainsRef.current = false;
     setShowFloodplains(false);
+  }
+
+  // Not mutually exclusive with floodplains/crime overlay, unlike those two
+  // — this is a handful of small point markers, not full-map area shading,
+  // so it doesn't visually compete with either overlay the way they compete
+  // with each other.
+  function toggleSchools() {
+    const map = mapRef.current;
+    if (!map || !map.getLayer(SCHOOLS_LAYER)) return;
+    const next = !showSchools;
+    map.setLayoutProperty(SCHOOLS_LAYER, 'visibility', next ? 'visible' : 'none');
+    showSchoolsRef.current = next;
+    setShowSchools(next);
   }
 
   // Only one map overlay is ever shown at a time — turning one on replaces
@@ -463,6 +523,34 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
           paint: { 'line-color': '#3A7C9C', 'line-width': 1.5 },
         });
       }
+
+      if (map.getLayer(SCHOOLS_LAYER)) map.removeLayer(SCHOOLS_LAYER);
+      if (map.getSource(SCHOOLS_SOURCE)) map.removeSource(SCHOOLS_SOURCE);
+
+      const schools = profile.schools.available ? profile.schools.schools : [];
+      const schoolsFeatureCollection = {
+        type: 'FeatureCollection',
+        features: schools.map((s) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
+          properties: { name: s.name, type: s.type, level: s.level, address: s.address, distanceKm: s.distanceKm },
+        })),
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+      map.addSource(SCHOOLS_SOURCE, { type: 'geojson', data: schoolsFeatureCollection as any });
+      map.addLayer({
+        id: SCHOOLS_LAYER,
+        type: 'circle',
+        source: SCHOOLS_SOURCE,
+        paint: {
+          'circle-radius': 6,
+          'circle-color': SCHOOLS_COLOR,
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#ffffff',
+        },
+        // Carries the toggle forward across searches — see showSchoolsRef.
+        layout: { visibility: showSchoolsRef.current ? 'visible' : 'none' },
+      });
     };
 
     if (map.isStyleLoaded()) applyLayers();
@@ -606,6 +694,38 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
             tied to any specific address.
           </p>
         </InfoTooltip>
+
+        {profile?.schools.available && profile.schools.schools.length > 0 && (
+          <InfoTooltip
+            side="left"
+            trigger={
+              <button
+                type="button"
+                onClick={toggleSchools}
+                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                  showSchools
+                    ? 'text-white shadow-sm'
+                    : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                }`}
+                style={showSchools ? { borderColor: SCHOOLS_COLOR, backgroundColor: SCHOOLS_COLOR } : undefined}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: showSchools ? '#fff' : SCHOOLS_COLOR }}
+                />
+                {showSchools ? 'Hide' : 'Show'} nearby schools
+              </button>
+            }
+          >
+            <p className="text-neutral-600">
+              {profile.schools.schools.length} public and independent school
+              {profile.schools.schools.length === 1 ? '' : 's'} within {profile.schools.radiusKm}km (straight-line),
+              from Statistics Canada's Open Database of Educational Facilities. Click a dot for its name, type, and
+              distance — not attendance-zone boundaries, and not a ranking (BC has no open province-wide catchment
+              data, and the one well-known BC school ranking is copyrighted).
+            </p>
+          </InfoTooltip>
+        )}
 
         {crimeOverlayError && (
           <p className="max-w-[220px] rounded-md border border-red-300 bg-red-50 px-2 py-1 text-right text-[11px] text-red-700 shadow-sm">

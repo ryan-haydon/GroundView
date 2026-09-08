@@ -217,6 +217,35 @@ export type WalkabilityResult =
     }
   | { available: false; reason: string; source: string };
 
+export interface NearbySchool {
+  name: string;
+  type: 'Public' | 'Independent';
+  level: string;
+  address: string;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+}
+
+// Schools within a fixed straight-line radius of the point — deliberately
+// NOT catchment/attendance-zone boundaries and NOT a ranking. Both were
+// investigated and dropped: BC has no province-wide open dataset of
+// catchment polygons (confirmed against DataBC directly — most of BC's ~60
+// school districts publish only static PDF maps, not queryable GIS), and
+// the one well-known BC school ranking (Fraser Institute) is copyrighted
+// with an explicit no-reproduction clause, not a scrape-around candidate.
+// So this connector does the one thing it can do honestly: plot real
+// schools near a point, from Statistics Canada's Open Database of
+// Educational Facilities, filtered to BC and to K-12-relevant facility
+// types (see connectors/schools.ts for which ones, and why StrongStart BC/
+// vocational/post-secondary rows are excluded). Always `available: true`:
+// this is pre-bundled static data with no external call at request time,
+// so there's no real failure mode — an empty `schools` array for a rural
+// address is a real, meaningful result, not a coverage gap.
+export type SchoolsResult =
+  | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
@@ -226,6 +255,7 @@ export interface PropertyRiskProfile {
   crime: CrimeResult;
   zoning: ZoningResult;
   assessedValue: AssessedValueResult;
+  schools: SchoolsResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

@@ -111,6 +111,27 @@ export type WalkabilityResult =
   | { available: true; score: number; intersectionCount: number; amenityCount: number; radiusM: number; source: string }
   | { available: false; reason: string; source: string };
 
+export interface NearbySchool {
+  name: string;
+  type: 'Public' | 'Independent';
+  level: string;
+  address: string;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+}
+
+// Schools within a fixed radius of the point, not catchment boundaries and
+// not a ranking — see backend/src/types.ts and connectors/schools.ts for
+// why both were investigated and dropped (no province-wide BC catchment
+// dataset exists; the one well-known ranking, Fraser Institute, is
+// copyrighted with an explicit no-reproduction clause). Always
+// available:true — pure local lookup against bundled data, no external
+// call, so an empty list for a rural address is a real result, not a gap.
+export type SchoolsResult =
+  | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
@@ -120,6 +141,7 @@ export interface PropertyRiskProfile {
   crime: CrimeResult;
   zoning: ZoningResult;
   assessedValue: AssessedValueResult;
+  schools: SchoolsResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';
