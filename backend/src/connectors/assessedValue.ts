@@ -1,11 +1,8 @@
 import type { AssessedValueResult } from '../types.js';
 
-const DATASET_URL = 'https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/property-tax-report/records';
-const SOURCE_LABEL = 'City of Vancouver Open Data Portal — "Property tax report" (BC Assessment via the City)';
-
-// Vancouver's own street-type abbreviations, confirmed live against real
-// records (e.g. "4521 JAMES ST", "341 KING EDWARD AVE E") — full words as a
-// user would type them, mapped to the City's convention.
+// Shared across every municipality below — confirmed live against real
+// records in both Vancouver's and Victoria's datasets, which use the same
+// abbreviation convention (AVENUE -> AVE, STREET -> ST, etc.).
 const STREET_TYPE_ABBREVIATIONS: Record<string, string> = {
   STREET: 'ST',
   AVENUE: 'AVE',
@@ -20,30 +17,32 @@ const STREET_TYPE_ABBREVIATIONS: Record<string, string> = {
   HIGHWAY: 'HWY',
   PARKWAY: 'PKY',
   SQUARE: 'SQ',
+  CLOSE: 'CLOSE',
+  MEWS: 'MEWS',
 };
 
 const DIRECTIONS: Record<string, string> = { NORTH: 'N', SOUTH: 'S', EAST: 'E', WEST: 'W' };
 
 /**
- * Extracts a civic number and Vancouver's own street-name spelling from the
- * user's RAW typed address (GeocodeResult.query) — never from matchedName,
- * which NRCan's Geolocator normalizes to a street-level
+ * Extracts a civic number and a municipality's own street-name spelling
+ * from the user's RAW typed address (GeocodeResult.query) — never from
+ * matchedName, which NRCan's Geolocator normalizes to a street-level
  * "INTERPOLATED_CENTROID" that drops the civic number entirely (confirmed
  * live: geocoding "800 Robson St, Vancouver, BC" returns matchedName
  * "Robson Street, Vancouver, British Columbia" — no "800", because NRCan
  * has no house-number-level geocode for this address at all, only a
  * street-centroid one).
  *
- * Best-effort normalization to the City's own convention: a leading or
+ * Best-effort normalization to each city's own convention: a leading or
  * trailing direction word becomes a single trailing letter ("West 61st
- * Avenue" -> "61ST AVE W", matching the dataset's own "61ST AVE W"), and
+ * Avenue" -> "61ST AVE W", matching Vancouver's own "61ST AVE W"), and
  * common street-type words are abbreviated (AVENUE -> AVE, STREET -> ST).
- * Verified live against several real records — not exhaustive. An address
- * that doesn't normalize to an exact match against the dataset's own
- * spelling returns available:false rather than falling back to a fuzzy
- * `like` match that could silently return a different street.
+ * Verified live against real records from both municipalities below — not
+ * exhaustive. An address that doesn't normalize to an exact match against
+ * the dataset's own spelling returns available:false rather than falling
+ * back to a fuzzy `like` match that could silently return a different street.
  */
-function parseVancouverCivicAndStreet(rawQuery: string): { civicNumber: string; streetName: string } | null {
+function parseCivicAndStreet(rawQuery: string): { civicNumber: string; streetName: string } | null {
   const firstSegment = rawQuery.split(',')[0]?.trim() ?? '';
   const match = firstSegment.match(/^(\d+)\s+(.+)$/);
   if (!match) return null;
@@ -59,12 +58,14 @@ function parseVancouverCivicAndStreet(rawQuery: string): { civicNumber: string; 
   return { civicNumber, streetName };
 }
 
-function odsStringLiteral(value: string): string {
+function sqlStringLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-interface RawRecord {
-  legal_type: string;
+const VANCOUVER_DATASET_URL = 'https://opendata.vancouver.ca/api/explore/v2.1/catalog/datasets/property-tax-report/records';
+const VANCOUVER_SOURCE_LABEL = 'City of Vancouver Open Data Portal — "Property tax report" (BC Assessment via the City)';
+
+interface VancouverRecord {
   current_land_value: number | null;
   current_improvement_value: number | null;
   tax_assessment_year: string | null;
@@ -93,32 +94,24 @@ interface RawRecord {
  * records at the same nominal civic number for two different physical
  * parcels — downtown Vancouver's civic numbering isn't always 1:1 with
  * "one building." This dataset has no parcel geometry to disambiguate
- * further, so the uniqueness check above is what this connector actually
+ * further, so the uniqueness check below is what this connector actually
  * relies on for safety, not an assumption that a civic number maps to
  * exactly one lot.
  */
-export async function checkAssessedValue(query: string, matchedName: string): Promise<AssessedValueResult> {
-  if (!/vancouver/i.test(matchedName) || /north vancouver|west vancouver/i.test(matchedName)) {
-    return {
-      available: false,
-      reason: 'Assessed value data is only available for the City of Vancouver',
-      source: SOURCE_LABEL,
-    };
-  }
-
-  const parsed = parseVancouverCivicAndStreet(query);
+async function lookupVancouver(rawQuery: string): Promise<AssessedValueResult> {
+  const parsed = parseCivicAndStreet(rawQuery);
   if (!parsed) {
     return {
       available: false,
       reason: 'Could not identify a civic number and street name from the searched address',
-      source: SOURCE_LABEL,
+      source: VANCOUVER_SOURCE_LABEL,
     };
   }
 
-  const url = new URL(DATASET_URL);
+  const url = new URL(VANCOUVER_DATASET_URL);
   url.searchParams.set(
     'where',
-    `to_civic_number=${odsStringLiteral(parsed.civicNumber)} AND street_name=${odsStringLiteral(parsed.streetName)} AND legal_type!='STRATA'`,
+    `to_civic_number=${sqlStringLiteral(parsed.civicNumber)} AND street_name=${sqlStringLiteral(parsed.streetName)} AND legal_type!='STRATA'`,
   );
   url.searchParams.set('order_by', 'report_year desc');
   url.searchParams.set('limit', '10');
@@ -127,23 +120,23 @@ export async function checkAssessedValue(query: string, matchedName: string): Pr
   try {
     res = await fetch(url.toString());
   } catch {
-    return { available: false, reason: 'City of Vancouver Open Data service is unreachable', source: SOURCE_LABEL };
+    return { available: false, reason: 'City of Vancouver Open Data service is unreachable', source: VANCOUVER_SOURCE_LABEL };
   }
   if (!res.ok) {
     return {
       available: false,
       reason: `City of Vancouver Open Data service returned ${res.status}`,
-      source: SOURCE_LABEL,
+      source: VANCOUVER_SOURCE_LABEL,
     };
   }
 
-  const body = (await res.json()) as { results?: RawRecord[] };
+  const body = (await res.json()) as { results?: VancouverRecord[] };
   const records = body.results ?? [];
   if (records.length === 0) {
     return {
       available: false,
       reason: `No non-strata assessment record found for ${parsed.civicNumber} ${parsed.streetName}`,
-      source: SOURCE_LABEL,
+      source: VANCOUVER_SOURCE_LABEL,
     };
   }
 
@@ -153,7 +146,7 @@ export async function checkAssessedValue(query: string, matchedName: string): Pr
     return {
       available: false,
       reason: `${latestYearRecords.length} separate assessment records found for this address — can't identify a single property`,
-      source: SOURCE_LABEL,
+      source: VANCOUVER_SOURCE_LABEL,
     };
   }
 
@@ -164,7 +157,7 @@ export async function checkAssessedValue(query: string, matchedName: string): Pr
     return {
       available: false,
       reason: 'This property has not yet been assessed (e.g. new construction or a recent subdivision)',
-      source: SOURCE_LABEL,
+      source: VANCOUVER_SOURCE_LABEL,
     };
   }
 
@@ -175,6 +168,170 @@ export async function checkAssessedValue(query: string, matchedName: string): Pr
     improvementValue,
     assessmentYear: record.tax_assessment_year,
     yearBuilt: record.year_built,
-    source: SOURCE_LABEL,
+    source: VANCOUVER_SOURCE_LABEL,
   };
+}
+
+const VICTORIA_DATASET_URL =
+  'https://services.arcgis.com/EHSKalEvBxdO9ljW/arcgis/rest/services/Property_Assessment_Report_2026/FeatureServer/0/query';
+const VICTORIA_SOURCE_LABEL =
+  'City of Victoria Open Data Portal — "Property Assessment Report 2026" (BC Assessment via the City)';
+
+interface VictoriaRecord {
+  FOLIO: number;
+  land_net: number | null;
+  impr_net: number | null;
+  taxyear: number;
+}
+
+/**
+ * Assessed value for Victoria single-family/non-strata properties only —
+ * same reasoning as Vancouver above. Unlike Vancouver's dataset, Victoria's
+ * HOUSE/STREET/UNIT fields are cleanly separated (confirmed live: `UNIT` is
+ * null on every non-strata record checked, populated on every strata one),
+ * so no from/to-civic-number guesswork is needed here — `LEGAL_TYPE<>'STRATA'`
+ * alone is a reliable filter.
+ *
+ * TWO REAL THINGS FOUND VERIFYING THIS LIVE, both handled, neither a reason
+ * to guess: (1) every record exists TWICE, once with `assess_type='GENERAL'`
+ * and once `'SCHOOL'`, with identical values — confirmed live (33,698 of
+ * each, a perfect 1:1 split) — so every query filters to `GENERAL` only, or
+ * every value would be silently doubled. (2) a single folio can legitimately
+ * have MULTIPLE rows — one per BC Assessment property class — for a
+ * split-classified property (confirmed live: 1601 Douglas St has separate
+ * Residential and Business rows sharing one FOLIO, with different land/
+ * improvement splits for each class portion of the same physical parcel).
+ * Multiple rows sharing one FOLIO are summed together as the property's
+ * total value; multiple DIFFERENT folios at the same civic number/street
+ * (a genuine multi-parcel address, same risk as Vancouver's "800 Robson St")
+ * are treated as ambiguous and never guessed between.
+ */
+async function lookupVictoria(rawQuery: string): Promise<AssessedValueResult> {
+  const parsed = parseCivicAndStreet(rawQuery);
+  if (!parsed || !/^\d+$/.test(parsed.civicNumber)) {
+    return {
+      available: false,
+      reason: 'Could not identify a civic number and street name from the searched address',
+      source: VICTORIA_SOURCE_LABEL,
+    };
+  }
+
+  const url = new URL(VICTORIA_DATASET_URL);
+  url.searchParams.set(
+    'where',
+    `HOUSE=${Number(parsed.civicNumber)} AND STREET=${sqlStringLiteral(parsed.streetName)} AND LEGAL_TYPE<>'STRATA' AND assess_type='GENERAL'`,
+  );
+  url.searchParams.set('outFields', 'FOLIO,land_net,impr_net,taxyear');
+  url.searchParams.set('f', 'json');
+
+  let res: Response;
+  try {
+    res = await fetch(url.toString());
+  } catch {
+    return { available: false, reason: 'City of Victoria Open Data service is unreachable', source: VICTORIA_SOURCE_LABEL };
+  }
+  if (!res.ok) {
+    return {
+      available: false,
+      reason: `City of Victoria Open Data service returned ${res.status}`,
+      source: VICTORIA_SOURCE_LABEL,
+    };
+  }
+
+  const body = (await res.json()) as { features?: Array<{ attributes: VictoriaRecord }>; error?: { message: string } };
+  if (body.error) {
+    return { available: false, reason: body.error.message, source: VICTORIA_SOURCE_LABEL };
+  }
+  const rows = (body.features ?? []).map((f) => f.attributes);
+  if (rows.length === 0) {
+    return {
+      available: false,
+      reason: `No non-strata assessment record found for ${parsed.civicNumber} ${parsed.streetName}`,
+      source: VICTORIA_SOURCE_LABEL,
+    };
+  }
+
+  const folios = new Set(rows.map((r) => r.FOLIO));
+  if (folios.size !== 1) {
+    return {
+      available: false,
+      reason: `${folios.size} separate assessment folios found for this address — can't identify a single property`,
+      source: VICTORIA_SOURCE_LABEL,
+    };
+  }
+
+  let landValue = 0;
+  let improvementValue = 0;
+  for (const r of rows) {
+    landValue += r.land_net ?? 0;
+    improvementValue += r.impr_net ?? 0;
+  }
+
+  if (landValue === 0 && improvementValue === 0) {
+    return {
+      available: false,
+      reason: 'This property has not yet been assessed (e.g. new construction or a recent subdivision)',
+      source: VICTORIA_SOURCE_LABEL,
+    };
+  }
+
+  return {
+    available: true,
+    totalValue: landValue + improvementValue,
+    landValue,
+    improvementValue,
+    assessmentYear: String(rows[0].taxyear),
+    yearBuilt: null, // Not provided by this dataset, unlike Vancouver's.
+    source: VICTORIA_SOURCE_LABEL,
+  };
+}
+
+interface Municipality {
+  name: string;
+  matches: (matchedName: string) => boolean;
+  lookup: (rawQuery: string) => Promise<AssessedValueResult>;
+}
+
+const MUNICIPALITIES: Municipality[] = [
+  {
+    name: 'Vancouver',
+    matches: (n) => /vancouver/i.test(n) && !/north vancouver|west vancouver/i.test(n),
+    lookup: lookupVancouver,
+  },
+  {
+    name: 'Victoria',
+    matches: (n) => /victoria/i.test(n),
+    lookup: lookupVictoria,
+  },
+];
+
+const OUT_OF_SCOPE_SOURCE_LABEL = 'Municipal open-data portals (Vancouver, Victoria)';
+
+/**
+ * Assessed value, scoped to municipalities that publish their own
+ * BC-Assessment-sourced open data with clean enough address fields to match
+ * against — currently Vancouver and Victoria. Which municipality to try is
+ * decided from the geocoder's own matchedName, same dispatch pattern as
+ * zoning.ts. An address outside both returns available:false immediately,
+ * no external calls made.
+ */
+export async function checkAssessedValue(query: string, matchedName: string): Promise<AssessedValueResult> {
+  const municipality = MUNICIPALITIES.find((m) => m.matches(matchedName));
+  if (!municipality) {
+    return {
+      available: false,
+      reason: 'Assessed value data is only available for Vancouver and Victoria',
+      source: OUT_OF_SCOPE_SOURCE_LABEL,
+    };
+  }
+
+  try {
+    return await municipality.lookup(query);
+  } catch (err) {
+    return {
+      available: false,
+      reason: err instanceof Error ? err.message : `${municipality.name}'s assessment service is unavailable`,
+      source: OUT_OF_SCOPE_SOURCE_LABEL,
+    };
+  }
 }
