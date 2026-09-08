@@ -38,7 +38,7 @@ interface SchoolRecord {
 // Same hand-rolled RFC4180 parser as firstResponders.ts, for the same
 // reason — this parses one static bundled file once at startup, not
 // general CSV input, and this file's addresses have embedded commas.
-function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -71,7 +71,7 @@ function parseCsvLine(line: string): string[] {
 // ISCED1/2/3 are the source dataset's own primary/lower-secondary/upper-
 // secondary flags ('1' = offered, '0'/other = not) — used here only to
 // derive a plain-language grade level, not reproduced as raw codes.
-function levelFor(isced1: string, isced2: string, isced3: string): string {
+export function levelFor(isced1: string, isced2: string, isced3: string): string {
   const primary = isced1 === '1';
   const secondary = isced2 === '1' || isced3 === '1';
   if (primary && secondary) return 'Elementary & Secondary';
@@ -120,7 +120,7 @@ function loadSchools(): SchoolRecord[] {
 // to K-12-relevant types above), not worth re-reading per request.
 const SCHOOLS = loadSchools();
 
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLng = ((lng2 - lng1) * Math.PI) / 180;

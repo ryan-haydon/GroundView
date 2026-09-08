@@ -28,7 +28,7 @@ const TIER_THRESHOLDS: Array<{ maxPga: number; tier: SeismicRiskTier }> = [
   { maxPga: 0.65, tier: 'Elevated' },
 ];
 
-function tierFor(pga: number): SeismicRiskTier {
+export function tierFor(pga: number): SeismicRiskTier {
   for (const { maxPga, tier } of TIER_THRESHOLDS) {
     if (pga <= maxPga) return tier;
   }

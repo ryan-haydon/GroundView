@@ -42,7 +42,7 @@ const DIRECTIONS: Record<string, string> = { NORTH: 'N', SOUTH: 'S', EAST: 'E', 
  * the dataset's own spelling returns available:false rather than falling
  * back to a fuzzy `like` match that could silently return a different street.
  */
-function parseCivicAndStreet(rawQuery: string): { civicNumber: string; streetName: string } | null {
+export function parseCivicAndStreet(rawQuery: string): { civicNumber: string; streetName: string } | null {
   const firstSegment = rawQuery.split(',')[0]?.trim() ?? '';
   const match = firstSegment.match(/^(\d+)\s+(.+)$/);
   if (!match) return null;
@@ -401,7 +401,9 @@ interface Municipality {
   lookup: (rawQuery: string) => Promise<AssessedValueResult>;
 }
 
-const MUNICIPALITIES: Municipality[] = [
+// Exported so matches() and parseCivicAndStreet() above can be tested
+// directly, without a live query.
+export const MUNICIPALITIES: Municipality[] = [
   {
     name: 'Vancouver',
     matches: (n) => /vancouver/i.test(n) && !/north vancouver|west vancouver/i.test(n),

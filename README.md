@@ -134,6 +134,18 @@ npm run dev         # http://localhost:5173
 
 Open the frontend URL, the address field is pre-filled with the design brief's running example (`212 Sumac Ridge Lane, Coquitlam, BC`) — hit "Look Up."
 
+## Testing
+
+```bash
+cd backend
+npm test          # unit tests — fast, no network, safe to run constantly
+npm run test:live # opt-in live smoke tests — hits real external APIs, run manually
+```
+
+**`npm test`** runs Node's built-in test runner (`node --test`, via `tsx` — no test framework dependency) against every `*.test.ts` file under `backend/src`. These test the pure logic each connector's real bugs actually lived in: threshold functions (`tierFor` in `fireHistory.ts`/`seismic.ts`), address/CSV parsing (`assessedValue.ts`'s civic-number normalization, `schools.ts`'s CSV parser), municipality-matching regexes (the North/West Vancouver and Port Coquitlam exclusions in `zoning.ts`/`assessedValue.ts`), and — the two tests written directly against the two bugs this README already documents in detail — `crime.test.ts` (the StatCan WDS response-reordering bug: a deliberately-reordered mock response, asserting the fix still matches by `coordinate`/`vectorId`, not array position) and `geocode.test.ts` (the Squamish/Third-Avenue-buried-behind-Hemlock-Avenue bug: the exact real candidate ordering that broke the old logic, as a fixture). A few connectors (`crime.ts`'s `fetchSeriesBatch`, `crimeOverlay.ts`'s ring selection, `geocode.ts`'s candidate picking, `walkability.ts`'s scoring) had their matching/selection logic pulled out into small named functions specifically so the regression-prone part is testable without mocking `fetch` — a deliberate, minimal refactor, not a rewrite; every extraction was diffed against its own git history to confirm zero behavior change before being trusted.
+
+**`npm run test:live`** is a genuine tension, not a compromise: this app's whole method is verifying behavior against real live services, but a CI suite hitting Overpass/StatCan/NRCan on every push is exactly the kind of shared-service load this app avoids everywhere else (see walkability.ts, OSRM in firstResponders.ts). So live tests exist, but as an opt-in handful (`backend/test/live/`, outside the `npm test` glob entirely) — one smoke check per connector fast/reliable enough to be worth it (geocoding, seismic, crime, zoning, assessed value), run manually when touching one of those connectors, not as a gate. Walkability is deliberately excluded from even this handful: Overpass's public mirrors are documented elsewhere in this README as genuinely flaky, so a live test against it would fail on the shared service's bad days, not on this app's code — exactly the noisy, non-actionable test failure this whole split is trying to avoid. Assertions check plausible ranges, not exact values, since the underlying government data legitimately changes year to year.
+
 ## What's next (not built yet)
 
 Per the design brief's build plan, in rough order:

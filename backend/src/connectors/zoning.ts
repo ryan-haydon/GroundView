@@ -168,7 +168,10 @@ async function lookupAbbotsford(lat: number, lng: number): Promise<ZoningLookup 
 // Querying the wrong city's service for one of these would be silently
 // wrong, not just imprecise — worth excluding explicitly rather than
 // trusting an empty result to mask the mismatch.
-const MUNICIPALITIES: Municipality[] = [
+// Exported so the matches() predicates — where the North/West Vancouver and
+// Port Coquitlam exclusions live — can be tested directly against real
+// geocoder matchedName strings, without needing a live spatial query.
+export const MUNICIPALITIES: Municipality[] = [
   {
     name: 'Vancouver',
     matches: (n) => /vancouver/i.test(n) && !/north vancouver|west vancouver/i.test(n),

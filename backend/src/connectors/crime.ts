@@ -142,6 +142,53 @@ export async function fetchSeries(productId: number, members: number[]): Promise
  *    to its request using the `coordinate` / `vectorId` fields WDS echoes
  *    in every response object, never by position.
  */
+// Extracted from fetchSeriesBatch so the actual fix for bug #2 (see that
+// function's doc comment) — matching each response back to its request by
+// the `coordinate` WDS echoes, never by array position — is directly
+// testable against a deliberately-reordered response, without a live call.
+export function matchVectorIdsToCoordinates(
+  coordinates: string[],
+  infoBody: Array<{ object?: { coordinate?: string; vectorId?: number } }>,
+): number[] {
+  const vectorIdByCoordinate = new Map<string, number>();
+  for (const entry of infoBody) {
+    if (entry.object?.coordinate && entry.object?.vectorId) {
+      vectorIdByCoordinate.set(entry.object.coordinate, entry.object.vectorId);
+    }
+  }
+  return coordinates.map((coordinate) => {
+    const vectorId = vectorIdByCoordinate.get(coordinate);
+    if (!vectorId) throw new Error(`No series found for coordinate ${coordinate}`);
+    return vectorId;
+  });
+}
+
+// Same reasoning as matchVectorIdsToCoordinates above, one step later in the
+// pipeline: matches each vectorDataPoint response back to its vectorId, not
+// its position in the response array.
+export function matchPointsToVectorIds(
+  vectorIds: number[],
+  dataBody: Array<{ object?: { vectorId?: number; vectorDataPoint?: Array<{ refPer: string; value: number }> } }>,
+): SeriesPoint[] {
+  const pointsByVectorId = new Map<number, Array<{ refPer: string; value: number }>>();
+  for (const entry of dataBody) {
+    if (entry.object?.vectorId != null) {
+      pointsByVectorId.set(entry.object.vectorId, entry.object.vectorDataPoint ?? []);
+    }
+  }
+  return vectorIds.map((vectorId) => {
+    const points = pointsByVectorId.get(vectorId) ?? [];
+    const latest = points[points.length - 1];
+    if (!latest) throw new Error(`No data points returned for vectorId ${vectorId}`);
+    const prior = points.length > 1 ? points[points.length - 2] : null;
+    return {
+      value: latest.value,
+      year: new Date(latest.refPer).getUTCFullYear(),
+      priorValue: prior ? prior.value : null,
+    };
+  });
+}
+
 export async function fetchSeriesBatch(productId: number, memberSets: number[][]): Promise<SeriesPoint[]> {
   const coordinates = memberSets.map((members) => [...members, ...Array(10 - members.length).fill(0)].join('.'));
 
@@ -152,18 +199,7 @@ export async function fetchSeriesBatch(productId: number, memberSets: number[][]
   });
   if (!infoRes.ok) throw new Error(`StatCan WDS series lookup returned ${infoRes.status}`);
   const infoBody = (await infoRes.json()) as Array<{ object?: { coordinate?: string; vectorId?: number } }>;
-
-  const vectorIdByCoordinate = new Map<string, number>();
-  for (const entry of infoBody) {
-    if (entry.object?.coordinate && entry.object?.vectorId) {
-      vectorIdByCoordinate.set(entry.object.coordinate, entry.object.vectorId);
-    }
-  }
-  const vectorIds = coordinates.map((coordinate) => {
-    const vectorId = vectorIdByCoordinate.get(coordinate);
-    if (!vectorId) throw new Error(`No series found for product ${productId}, coordinate ${coordinate}`);
-    return vectorId;
-  });
+  const vectorIds = matchVectorIdsToCoordinates(coordinates, infoBody);
 
   const dataRes = await fetch(WDS_DATA_URL, {
     method: 'POST',
@@ -175,24 +211,7 @@ export async function fetchSeriesBatch(productId: number, memberSets: number[][]
     object?: { vectorId?: number; vectorDataPoint?: Array<{ refPer: string; value: number }> };
   }>;
 
-  const pointsByVectorId = new Map<number, Array<{ refPer: string; value: number }>>();
-  for (const entry of dataBody) {
-    if (entry.object?.vectorId != null) {
-      pointsByVectorId.set(entry.object.vectorId, entry.object.vectorDataPoint ?? []);
-    }
-  }
-
-  return coordinates.map((coordinate, i) => {
-    const points = pointsByVectorId.get(vectorIds[i]) ?? [];
-    const latest = points[points.length - 1];
-    if (!latest) throw new Error(`No data points returned for product ${productId}, coordinate ${coordinate}`);
-    const prior = points.length > 1 ? points[points.length - 2] : null;
-    return {
-      value: latest.value,
-      year: new Date(latest.refPer).getUTCFullYear(),
-      priorValue: prior ? prior.value : null,
-    };
-  });
+  return matchPointsToVectorIds(vectorIds, dataBody);
 }
 
 /**

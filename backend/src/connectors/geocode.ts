@@ -2,7 +2,7 @@ import type { GeocodeResult } from '../types.js';
 
 const GEOLOCATOR_BASE = 'https://geolocator.api.geo.ca/';
 
-interface RawGeolocatorResult {
+export interface RawGeolocatorResult {
   key: string;
   name: string;
   province: string | null;
@@ -29,7 +29,7 @@ function sleep(ms: number) {
  * street-only match, then to the previous "first result" behaviour for
  * addresses with no exact match in the data at all.
  */
-function extractQueryStreetAndLocality(address: string): { street: string; locality: string | null } {
+export function extractQueryStreetAndLocality(address: string): { street: string; locality: string | null } {
   const parts = address.split(',').map((p) => p.trim());
   const street = (parts[0] ?? '').replace(/^\d+[a-zA-Z]?\s+/, '').trim().toLowerCase();
   const locality = parts.length > 1 ? parts[1].toLowerCase() : null;
@@ -39,6 +39,40 @@ function extractQueryStreetAndLocality(address: string): { street: string; local
 function candidateStreetAndLocality(name: string): { street: string; locality: string | null } {
   const parts = name.split(',').map((p) => p.trim());
   return { street: (parts[0] ?? '').toLowerCase(), locality: parts.length > 1 ? parts[1].toLowerCase() : null };
+}
+
+/**
+ * Extracted from geocodeAddress so the actual fix for the Squamish/Hemlock
+ * Avenue bug (see this function's original doc comment, now above) —
+ * preferring a candidate whose own street name (and locality, if given)
+ * matches the query, over just taking the API's first result — is directly
+ * testable against a deliberately-unordered candidate list, without a live
+ * call. Never mutates or assumes the input is sorted.
+ */
+export function pickBestGeolocatorCandidate(
+  results: RawGeolocatorResult[],
+  address: string,
+): RawGeolocatorResult {
+  const locateCandidates = results.filter((r) => r.key === 'locate' && r.category !== 'Intersection');
+  const { street: queryStreet, locality: queryLocality } = extractQueryStreetAndLocality(address);
+
+  const exactStreetAndLocality = queryStreet
+    ? locateCandidates.find((r) => {
+        const c = candidateStreetAndLocality(r.name);
+        return c.street === queryStreet && (!queryLocality || c.locality === queryLocality);
+      })
+    : undefined;
+  const exactStreetOnly = queryStreet
+    ? locateCandidates.find((r) => candidateStreetAndLocality(r.name).street === queryStreet)
+    : undefined;
+
+  return (
+    exactStreetAndLocality ??
+    exactStreetOnly ??
+    locateCandidates[0] ??
+    results.find((r) => r.key === 'locate') ??
+    results[0]
+  );
 }
 
 const PHOTON_BASE = 'https://photon.komoot.io/api/';
@@ -167,30 +201,12 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   }
 
   // The API returns candidates unranked for our purposes — see
-  // extractQueryStreetAndLocality's comment above. Prefer a street-level
+  // pickBestGeolocatorCandidate's comment above. Prefer a street-level
   // "locate" hit over an intersection or a coarse place-name match, since the
   // whole point is resolving to one real parcel, not a neighbourhood centroid;
   // among those, prefer one whose own street name (and locality, if the query
   // gave one) actually matches what was searched for.
-  const locateCandidates = results.filter((r) => r.key === 'locate' && r.category !== 'Intersection');
-  const { street: queryStreet, locality: queryLocality } = extractQueryStreetAndLocality(address);
-
-  const exactStreetAndLocality = queryStreet
-    ? locateCandidates.find((r) => {
-        const c = candidateStreetAndLocality(r.name);
-        return c.street === queryStreet && (!queryLocality || c.locality === queryLocality);
-      })
-    : undefined;
-  const exactStreetOnly = queryStreet
-    ? locateCandidates.find((r) => candidateStreetAndLocality(r.name).street === queryStreet)
-    : undefined;
-
-  const best =
-    exactStreetAndLocality ??
-    exactStreetOnly ??
-    locateCandidates[0] ??
-    results.find((r) => r.key === 'locate') ??
-    results[0];
+  const best = pickBestGeolocatorCandidate(results, address);
 
   return {
     query: address,

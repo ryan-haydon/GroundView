@@ -49,12 +49,24 @@ interface CmaBoundaryFeature {
   geometry?: { rings: number[][][] };
 }
 
-function ringArea(ring: number[][]): number {
+export function ringArea(ring: number[][]): number {
   let area = 0;
   for (let i = 0; i < ring.length - 1; i++) {
     area += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
   }
   return Math.abs(area / 2);
+}
+
+// Verified live: the top 30 rings by area already cover 99.4% of BC's land
+// area — see PROVINCE_MAX_RINGS's comment above. Extracted from
+// fetchProvinceBoundary so the selection itself (sort by real shoelace
+// area, not ring order or point count) is testable without a live query.
+export function selectLargestRings(rings: number[][][], maxRings: number): number[][][] {
+  return rings
+    .map((ring) => ({ ring, area: ringArea(ring) }))
+    .sort((a, b) => b.area - a.area)
+    .slice(0, maxRings)
+    .map((r) => r.ring);
 }
 
 /**
@@ -77,11 +89,7 @@ async function fetchProvinceBoundary(): Promise<{ type: 'Polygon'; coordinates: 
   const rings = body.features?.[0]?.geometry?.rings;
   if (!rings || rings.length === 0) throw new Error('No BC boundary returned');
 
-  const largestRings = rings
-    .map((ring) => ({ ring, area: ringArea(ring) }))
-    .sort((a, b) => b.area - a.area)
-    .slice(0, PROVINCE_MAX_RINGS)
-    .map((r) => r.ring);
+  const largestRings = selectLargestRings(rings, PROVINCE_MAX_RINGS);
 
   return { type: 'Polygon', coordinates: largestRings };
 }

@@ -31,14 +31,14 @@ const TIER_THRESHOLDS: Array<{ maxHaPerYear: number; tier: FireRiskTier }> = [
   { maxHaPerYear: 300, tier: 'Elevated' },
 ];
 
-function tierFor(haPerYear: number): FireRiskTier {
+export function tierFor(haPerYear: number): FireRiskTier {
   for (const { maxHaPerYear, tier } of TIER_THRESHOLDS) {
     if (haPerYear <= maxHaPerYear) return tier;
   }
   return 'High';
 }
 
-function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+export function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;

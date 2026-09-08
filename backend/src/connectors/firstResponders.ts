@@ -20,7 +20,7 @@ interface FacilityRecord {
 // "1350 Esquimalt Rd, Esquimalt, BC"). Hand-rolled rather than a dependency:
 // this parses one static 1,054-row file once at startup, not general CSV
 // input — a naive comma-split misindexes columns on this exact file.
-function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let cur = '';
   let inQuotes = false;
@@ -85,7 +85,7 @@ function loadFacilities(): FacilityRecord[] {
 // COASTGUARD rows exist in the data too but aren't wired to a button.
 const FACILITIES = loadFacilities();
 
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLng = ((lng2 - lng1) * Math.PI) / 180;

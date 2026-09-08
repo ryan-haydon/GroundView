@@ -43,7 +43,7 @@ const AMENITY_REFERENCE_MAX = 277;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const cache = new Map<string, { result: WalkabilityResult; expiresAt: number }>();
 
-function cacheKey(lat: number, lng: number): string {
+export function cacheKey(lat: number, lng: number): string {
   return `${lat.toFixed(3)},${lng.toFixed(3)}`;
 }
 
@@ -127,7 +127,7 @@ async function queryOverpass<T>(query: string): Promise<T> {
  * Restricting to genuinely drivable road classes (ROAD_TYPES) brought the
  * same query down to 70 — a plausible count for a dense downtown grid.
  */
-function countRealIntersections(elements: OverpassWay[]): number {
+export function countRealIntersections(elements: OverpassWay[]): number {
   const nodeWayIds = new Map<number, Set<number>>();
   for (const way of elements) {
     for (const nodeId of way.nodes) {
@@ -173,6 +173,17 @@ out count;`;
   return total ? Number(total) : 0;
 }
 
+// Both sub-scores cap at 100 independently before averaging — a property
+// past the reference max on one signal (e.g. very high amenity density but
+// an average intersection count) shouldn't have that lone signal drag the
+// blended score past 100 for the other, nor let one signal's excess make up
+// for the other's shortfall beyond what a straight average already does.
+export function computeWalkabilityScore(intersectionCount: number, amenityCount: number): number {
+  const intersectionScore = Math.min(100, (intersectionCount / INTERSECTION_REFERENCE_MAX) * 100);
+  const amenityScore = Math.min(100, (amenityCount / AMENITY_REFERENCE_MAX) * 100);
+  return Math.round((intersectionScore + amenityScore) / 2);
+}
+
 /**
  * Our own Walkability Index for a point — computed from two real OSM
  * signals (real-intersection density + nearby-amenity count), blended into
@@ -193,9 +204,7 @@ export async function checkWalkability(lat: number, lng: number): Promise<Walkab
       fetchAmenityCount(lat, lng),
     ]);
 
-    const intersectionScore = Math.min(100, (intersectionCount / INTERSECTION_REFERENCE_MAX) * 100);
-    const amenityScore = Math.min(100, (amenityCount / AMENITY_REFERENCE_MAX) * 100);
-    const score = Math.round((intersectionScore + amenityScore) / 2);
+    const score = computeWalkabilityScore(intersectionCount, amenityCount);
 
     const result: WalkabilityResult = {
       available: true,
