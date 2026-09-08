@@ -83,6 +83,25 @@ export type ZoningResult =
   | { available: true; municipality: string; zoneCode: string; zoneDescription: string | null; source: string }
   | { available: false; reason: string; source: string };
 
+// BC Assessment's own assessed value, via the City of Vancouver's open data
+// portal — Vancouver only, and only for single-family/non-strata
+// properties. See backend/src/types.ts and connectors/assessedValue.ts for
+// why: a street address alone doesn't identify which unit's assessment to
+// show for a strata (condo) building (1200 Alberni St alone has 152
+// separately-assessed units, verified live), so strata addresses always
+// come back available:false rather than showing one arbitrary unit's value.
+export type AssessedValueResult =
+  | {
+      available: true;
+      totalValue: number;
+      landValue: number;
+      improvementValue: number;
+      assessmentYear: string;
+      yearBuilt: string | null;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 // Our own index computed from OpenStreetMap — deliberately not the Walk
 // Score product (see backend/src/connectors/walkability.ts). Higher is more
 // walkable. NOT part of PropertyRiskProfile — fetched separately (see
@@ -100,6 +119,7 @@ export interface PropertyRiskProfile {
   seismic: SeismicResult;
   crime: CrimeResult;
   zoning: ZoningResult;
+  assessedValue: AssessedValueResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

@@ -7,11 +7,42 @@ import {
   fetchCrimeOverlay,
   fetchFloodplainAt,
   FIRST_RESPONDER_COLORS,
+  type AssessedValueResult,
   type FirstResponderResult,
   type FirstResponderType,
   type PropertyRiskProfile,
 } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
+
+function formatCurrency(value: number): string {
+  return `$${value.toLocaleString()}`;
+}
+
+// Same inline-HTML-string popup pattern as the floodplain/crime-overlay
+// popups below — MapLibre popups render raw HTML, not React, so this app's
+// styled InfoTooltip component can't be reused here directly. Shown
+// whenever the property marker exists, not just for Vancouver: an honest
+// "why not" (out of scope, strata, etc.) is still useful, same reasoning as
+// every other connector's `reason` field in this app.
+function assessedValuePopupHtml(assessedValue: AssessedValueResult): string {
+  if (!assessedValue.available) {
+    return (
+      `<div style="font:12px system-ui;line-height:1.4;max-width:220px">` +
+      `<strong>Assessed value: N/A</strong><br/>` +
+      `<span style="color:#78716c">${assessedValue.reason}</span>` +
+      `</div>`
+    );
+  }
+  return (
+    `<div style="font:12px system-ui;line-height:1.4;max-width:220px">` +
+    `<strong>Assessed Value: ${formatCurrency(assessedValue.totalValue)}</strong><br/>` +
+    `Land ${formatCurrency(assessedValue.landValue)} + Improvements ${formatCurrency(assessedValue.improvementValue)}<br/>` +
+    `<span style="color:#78716c">${assessedValue.assessmentYear} BC Assessment roll` +
+    (assessedValue.yearBuilt ? ` · built ${assessedValue.yearBuilt}` : '') +
+    `</span>` +
+    `</div>`
+  );
+}
 
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
@@ -390,7 +421,15 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
       map.flyTo({ center: [lng, lat], zoom: 15 });
 
       markerRef.current?.remove();
-      markerRef.current = new maplibregl.Marker({ color: '#2F6E6B' }).setLngLat([lng, lat]).addTo(map);
+      markerRef.current = new maplibregl.Marker({ color: '#2F6E6B' })
+        .setLngLat([lng, lat])
+        .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(assessedValuePopupHtml(profile.assessedValue)))
+        .addTo(map);
+      // Auto-opened only when there's a real number to show — for every
+      // other address (outside Vancouver, strata, etc.) the marker still
+      // carries the popup with its honest reason, just one click away
+      // instead of covering the map by default for the common case.
+      if (profile.assessedValue.available) markerRef.current.togglePopup();
 
       const sourceId = 'floodplain';
       if (map.getLayer('floodplain-fill')) map.removeLayer('floodplain-fill');
