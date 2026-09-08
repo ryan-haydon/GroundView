@@ -31,6 +31,22 @@ const ROAD_TYPES =
 const INTERSECTION_REFERENCE_MAX = 70;
 const AMENITY_REFERENCE_MAX = 277;
 
+// ~110m grid at BC's latitudes (3 decimal places), smaller than the 400m
+// query radius — two addresses in the same cell would return essentially the
+// same score anyway, so serving one from cache instead of re-querying
+// Overpass is a real speedup, not just an approximation the user would
+// notice. 24h TTL: OSM's road/amenity graph doesn't meaningfully change
+// minute to minute, and reusing results is also kinder to a shared free
+// service that's already under load (see queryOverpass above). In-memory
+// only — resets on backend restart, which is fine for a cache whose whole
+// point is short-lived reuse within a session of lookups, not durability.
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const cache = new Map<string, { result: WalkabilityResult; expiresAt: number }>();
+
+function cacheKey(lat: number, lng: number): string {
+  return `${lat.toFixed(3)},${lng.toFixed(3)}`;
+}
+
 interface OverpassWay {
   type: 'way';
   id: number;
@@ -45,16 +61,24 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Confirmed live building this: a single request to either mirror
-// transiently 504s or hangs under load often enough that trying each mirror
-// only once is a real, avoidable N/A — one retry against the SAME mirror
-// (not just moving on to the next) turned a live 504 into a correct result
-// on the very next attempt, with identical numbers to a prior successful
-// run. Same "shared free public service, retry transient failures" pattern
-// already used for NRCan's Geolocator in geocode.ts.
+// REAL PERFORMANCE PROBLEM, FOUND AND FIXED: this used to try each mirror in
+// sequence (mirror 1, both attempts, THEN mirror 2, both attempts) — up to
+// ~61s of dead time if mirror 1 happened to be the slow/loaded one that day,
+// even though mirror 2 might have answered in 2s. Confirmed live: a single
+// address lookup took 28s because kumi.systems was having a bad afternoon,
+// with overpass-api.de never even queried until kumi.systems's retry had
+// also failed. Fixed by firing both mirrors AT ONCE and taking whichever
+// answers first (`Promise.any`) — worst case is now bounded by the SLOWER of
+// the two mirrors, not their sum, and the common case (either mirror healthy)
+// resolves as fast as that one mirror can go. Each mirror still gets one
+// retry (a transient 504 on the very next attempt against the same mirror
+// has been observed live to succeed with identical numbers), same "shared
+// free public service, retry transient failures" pattern as NRCan's
+// Geolocator in geocode.ts — but now that retry happens in parallel with the
+// other mirror's attempts, not after them.
 async function queryOverpass<T>(query: string): Promise<T> {
-  let lastErr: unknown;
-  for (const mirror of OVERPASS_MIRRORS) {
+  async function attemptMirror(mirror: string): Promise<T> {
+    let lastErr: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) await sleep(500);
       try {
@@ -80,8 +104,15 @@ async function queryOverpass<T>(query: string): Promise<T> {
         lastErr = err;
       }
     }
+    throw lastErr instanceof Error ? lastErr : new Error(`${mirror} failed`);
   }
-  throw lastErr instanceof Error ? lastErr : new Error('All Overpass mirrors failed');
+
+  try {
+    return await Promise.any(OVERPASS_MIRRORS.map(attemptMirror));
+  } catch (err) {
+    const firstReason = err instanceof AggregateError ? err.errors[0] : err;
+    throw firstReason instanceof Error ? firstReason : new Error('All Overpass mirrors failed');
+  }
 }
 
 /**
@@ -112,11 +143,15 @@ function countRealIntersections(elements: OverpassWay[]): number {
 }
 
 async function fetchIntersectionCount(lat: number, lng: number): Promise<number> {
+  // "out skel" (not "out body") for the ways too — the only thing read from
+  // them below is `.nodes`, never a tag, so shipping full tag data (street
+  // names, surface, lanes, etc.) for every road in a 400m radius was pure
+  // wasted transfer/parse time on an already-slow shared service.
   const query = `[out:json][timeout:20];
 (
   way["highway"~"^(${ROAD_TYPES})$"](around:${RADIUS_M},${lat},${lng});
 );
-out body;
+out skel qt;
 >;
 out skel qt;`;
   const body = await queryOverpass<{ elements: Array<{ type: string; id: number; nodes?: number[] }> }>(query);
@@ -148,6 +183,10 @@ out count;`;
  * branded product and compute an equivalent from OSM instead.
  */
 export async function checkWalkability(lat: number, lng: number): Promise<WalkabilityResult> {
+  const key = cacheKey(lat, lng);
+  const cached = cache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.result;
+
   try {
     const [intersectionCount, amenityCount] = await Promise.all([
       fetchIntersectionCount(lat, lng),
@@ -158,7 +197,19 @@ export async function checkWalkability(lat: number, lng: number): Promise<Walkab
     const amenityScore = Math.min(100, (amenityCount / AMENITY_REFERENCE_MAX) * 100);
     const score = Math.round((intersectionScore + amenityScore) / 2);
 
-    return { available: true, score, intersectionCount, amenityCount, radiusM: RADIUS_M, source: SOURCE_LABEL };
+    const result: WalkabilityResult = {
+      available: true,
+      score,
+      intersectionCount,
+      amenityCount,
+      radiusM: RADIUS_M,
+      source: SOURCE_LABEL,
+    };
+    // Only successes are cached — a transient Overpass failure should be
+    // free to succeed on the user's very next retry, not get stuck serving
+    // a cached N/A for 24h.
+    cache.set(key, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+    return result;
   } catch (err) {
     return {
       available: false,

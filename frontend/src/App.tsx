@@ -354,6 +354,78 @@ function CrimeBadge({ crime }: { crime: CrimeResult }) {
   );
 }
 
+// Same low/moderate/elevated colour vocabulary as crimeSeverityStyle, but
+// INVERTED direction: for walkability, higher is better, so a high score
+// gets the "good" (green) colour and a low score gets the "concern" (red)
+// one — opposite end of the scale carries the good news. Breakpoints are
+// the same 70/40 split used elsewhere in this app for walkability tone.
+function walkabilityStyle(score: number): string {
+  if (score >= 70) return 'bg-emerald-100 text-emerald-800';
+  if (score >= 40) return 'bg-yellow-100 text-yellow-800';
+  return 'bg-red-100 text-red-800';
+}
+
+// Same badge/hover-card format as every other property attribute in this
+// app (FloodBadge, FireHistoryBadge, CrimeBadge) — used on both the Agent
+// view's Zoning & Development row and, as a full badge, the Homeowner
+// view's badge row. Walkability fetches separately from the rest of the
+// profile and can take several seconds to resolve (see fetchWalkability in
+// lib/api.ts), so it needs its own transient "Checking…" pill that the
+// other badges don't.
+function WalkabilityBadge({ walkability, loading }: { walkability: WalkabilityResult | null; loading: boolean }) {
+  if (loading || !walkability) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-xs font-medium text-neutral-500">
+        Walkability: <span className="text-neutral-400">Checking…</span>
+      </span>
+    );
+  }
+
+  if (!walkability.available) {
+    return <NotAvailableBadge label="Walkability" reason={walkability.reason} />;
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span
+          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${walkabilityStyle(walkability.score)}`}
+        >
+          Walkability Index: {walkability.score} / 100
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">How this score is calculated</p>
+      <p className="mb-2.5">
+        Our own index computed from OpenStreetMap — deliberately{' '}
+        <strong className="text-neutral-900">not the Walk Score product</strong> (its free tier is personal-use
+        only; this is our own methodology on data that's actually open). Two real signals within{' '}
+        {walkability.radiusM}m of the point: real street-to-street{' '}
+        <strong className="text-neutral-900">intersection density</strong> and nearby{' '}
+        <strong className="text-neutral-900">amenity count</strong> (shops, food, pharmacies, banks, parks, transit
+        stops), blended into one 0-100 score. Higher is more walkable.
+      </p>
+
+      <div className="mb-2.5 space-y-1.5 rounded-md bg-neutral-50 px-2 py-1.5">
+        <p>
+          Real intersections within {walkability.radiusM}m:{' '}
+          <strong className="text-neutral-900">{walkability.intersectionCount}</strong>
+        </p>
+        <p>
+          Amenities within {walkability.radiusM}m:{' '}
+          <strong className="text-neutral-900">{walkability.amenityCount}</strong>
+        </p>
+      </div>
+
+      <p className="text-[11px] text-neutral-400">
+        Hand-set reference points, not a statistically calibrated model — anchored on real BC extremes (downtown
+        Vancouver ≈ 100, Grand Forks ≈ 27). "Intersection" means a genuine street-to-street crossing, not any node
+        two OSM ways happen to share — footpaths and cycleways are excluded. Source: {walkability.source}.
+      </p>
+    </InfoTooltip>
+  );
+}
+
 function ZoningBadge({ zoning }: { zoning: ZoningResult }) {
   if (!zoning.available) {
     return <NotAvailableBadge label="Zoning" reason={zoning.reason} pillText="No Zoning Data Available" />;
@@ -414,11 +486,11 @@ function DisclosureRow({
   );
 }
 
-// Shared between the Agent view's Zoning & Development panel and (via a
-// dedicated insight card) the Homeowner view — same underlying
-// WalkabilityResult, matching the design brief's placement of "Walkability
-// Index" as one more kv line under zoning for the agent, and its own tile
-// for the homeowner.
+// A compact kv-row for the Agent view's Zoning & Development panel — matches
+// the design brief's placement of "Walkability Index" as one more line under
+// zoning. The Homeowner view shows the same WalkabilityResult as a full
+// badge instead (WalkabilityBadge above), matching that view's badge-row
+// format for every other property attribute.
 function WalkabilityRow({ walkability, loading }: { walkability: WalkabilityResult | null; loading: boolean }) {
   return (
     <div className="flex items-center justify-between gap-2 border-b border-neutral-100 py-1.5">
@@ -522,80 +594,16 @@ function AgentPanel({
   );
 }
 
-type InsightTone = 'low' | 'moderate' | 'elevated';
-
-const INSIGHT_TONE_STYLES: Record<InsightTone, { border: string; value: string }> = {
-  low: { border: 'border-l-emerald-500', value: 'text-emerald-700' },
-  moderate: { border: 'border-l-amber-500', value: 'text-amber-700' },
-  elevated: { border: 'border-l-red-500', value: 'text-red-700' },
-};
-
-function insightToneFromFireTier(tier: FireRiskTier): InsightTone {
-  if (tier === 'Low') return 'low';
-  if (tier === 'Moderate') return 'moderate';
-  return 'elevated'; // Elevated or High
-}
-
-// Same 85/160 outer thresholds as crimeSeverityStyle's badge colouring, but
-// collapsed to 3 tones instead of 4 — this card grid uses the same
-// low/moderate/elevated vocabulary as the wildfire and flood cards next to
-// it, not the badge row's separate yellow/orange split.
-function insightToneFromCrimeScore(value: number): InsightTone {
-  if (value <= 85) return 'low';
-  if (value <= 160) return 'moderate';
-  return 'elevated';
-}
-
-// Inverted direction from the hazard cards: for walkability, HIGHER is
-// better, so a high score maps to the "low concern" (green) tone and a low
-// score to "elevated concern" (red) — same 3-colour vocabulary, opposite
-// end of the scale carries the good news.
-function insightToneFromWalkabilityScore(score: number): InsightTone {
-  if (score >= 70) return 'low';
-  if (score >= 40) return 'moderate';
-  return 'elevated';
-}
-
-function InsightCard({ label, value, tone, note }: { label: string; value: string; tone: InsightTone; note: string }) {
-  const styles = INSIGHT_TONE_STYLES[tone];
-  return (
-    <div className={`rounded-md border border-neutral-200 border-l-4 bg-white px-3 py-2.5 ${styles.border}`}>
-      <p className="mb-1 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
-      <p className={`mb-1 text-lg font-semibold ${styles.value}`}>{value}</p>
-      <p className="text-[11px] leading-snug text-neutral-500">{note}</p>
-    </div>
-  );
-}
-
-function UnavailableInsightCard({ label, reason }: { label: string; reason: string }) {
-  return (
-    <div className="rounded-md border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5">
-      <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
-      <NaPill text="N/A" />
-      <p className="mt-1.5 text-[11px] leading-snug text-neutral-400">{reason}</p>
-    </div>
-  );
-}
-
-// Distinct from UnavailableInsightCard (which means "the query failed or
-// there's no coverage") — this means "still waiting," specifically for
-// walkability, which fetches separately and can take 15-30+ seconds on a
-// slow Overpass day (see fetchWalkability in lib/api.ts).
-function LoadingInsightCard({ label }: { label: string }) {
-  return (
-    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5">
-      <p className="mb-1.5 font-mono text-[10px] uppercase tracking-wide text-neutral-400">{label}</p>
-      <p className="text-[11px] text-neutral-400">Checking…</p>
-    </div>
-  );
-}
-
-// Homeowner-specific layout: bigger, plain-language insight cards instead
-// of the agent view's compact badge row — matching the brief's explicit
-// homeowner treatment. No zoning here (matches the brief; zoning is an
-// agent/investor concern), and no valuation/earthquake cards — those need
-// connectors this build doesn't have, and a placeholder number for a home's
-// value would be a materially worse kind of guess than an omitted card.
+// Homeowner-specific layout: same badge-row-with-hover-card format as the
+// Agent view (FloodBadge/FireHistoryBadge/CrimeBadge, reused as-is) instead
+// of a separate card design — one visual language for "what does this
+// number mean" across both roles. Zoning is deliberately left out here (per
+// the design brief; zoning is an agent/investor concern) and Walkability
+// takes its place, via its own badge since it fetches separately and needs
+// a transient loading state the other badges don't. No valuation/earthquake
+// badges either — those need connectors this build doesn't have, and a
+// placeholder number for a home's value would be a materially worse kind of
+// guess than an omitted badge.
 function HomeownerPanel({
   profile,
   walkability,
@@ -606,58 +614,15 @@ function HomeownerPanel({
   walkabilityLoading: boolean;
 }) {
   const fire = profile.fireHistory;
-  const flood = profile.flood;
-  const crime = profile.crime;
   const showFiresmartTip = fire.available && (fire.tier === 'Elevated' || fire.tier === 'High');
 
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {fire.available ? (
-          <InsightCard
-            label="Wildfire"
-            value={fire.tier}
-            tone={insightToneFromFireTier(fire.tier)}
-            note={`${fire.fireCount} recorded fire${fire.fireCount === 1 ? '' : 's'} within ${fire.radiusKm} km since ${fire.recordStartYear}.`}
-          />
-        ) : (
-          <UnavailableInsightCard label="Wildfire" reason={fire.reason} />
-        )}
-
-        {flood.available ? (
-          <InsightCard
-            label="Flood"
-            value="In floodplain"
-            tone="elevated"
-            note="Falls inside a BC-mapped floodplain study area — see the map for the exact boundary."
-          />
-        ) : (
-          <UnavailableInsightCard label="Flood" reason={`${flood.reason} — not the same as confirmed flood-free.`} />
-        )}
-
-        {crime.available ? (
-          <InsightCard
-            label="Crime"
-            value={crime.severityIndex.toLocaleString()}
-            tone={insightToneFromCrimeScore(crime.severityIndex)}
-            note={`${crime.geographyName}, ${crime.year} Crime Severity Index — national baseline (2006) = 100.`}
-          />
-        ) : (
-          <UnavailableInsightCard label="Crime" reason={crime.reason} />
-        )}
-
-        {walkabilityLoading || !walkability ? (
-          <LoadingInsightCard label="Walkability" />
-        ) : walkability.available ? (
-          <InsightCard
-            label="Walkability"
-            value={`${walkability.score} / 100`}
-            tone={insightToneFromWalkabilityScore(walkability.score)}
-            note={`${walkability.intersectionCount} intersections, ${walkability.amenityCount} nearby amenities within ${walkability.radiusM}m. Our own index, not Walk Score.`}
-          />
-        ) : (
-          <UnavailableInsightCard label="Walkability" reason={walkability.reason} />
-        )}
+      <div className="flex flex-wrap gap-2">
+        <FloodBadge flood={profile.flood} />
+        <FireHistoryBadge fireHistory={profile.fireHistory} />
+        <CrimeBadge crime={profile.crime} />
+        <WalkabilityBadge walkability={walkability} loading={walkabilityLoading} />
       </div>
 
       {showFiresmartTip && (

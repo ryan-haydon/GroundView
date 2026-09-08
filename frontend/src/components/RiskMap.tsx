@@ -11,6 +11,7 @@ import {
   type FirstResponderType,
   type PropertyRiskProfile,
 } from '../lib/api';
+import { InfoTooltip } from './InfoTooltip';
 
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
@@ -516,37 +517,56 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
       <div ref={containerRef} className="h-full w-full" />
 
       <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-1.5">
-        <button
-          type="button"
-          onClick={toggleFloodplains}
-          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
-            showFloodplains
-              ? 'border-sky-600 bg-sky-600 text-white'
-              : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
-          }`}
-          title="Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the flood badge above. Click a shaded area for its name and source."
+        <InfoTooltip
+          side="left"
+          trigger={
+            <button
+              type="button"
+              onClick={toggleFloodplains}
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                showFloodplains
+                  ? 'border-sky-600 bg-sky-600 text-white'
+                  : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+              }`}
+            >
+              <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
+              {showFloodplains ? 'Hide' : 'Show'} floodplains
+            </button>
+          }
         >
-          <span className="h-2 w-2 rounded-sm" style={{ backgroundColor: showFloodplains ? '#fff' : '#6FA5C4' }} />
-          {showFloodplains ? 'Hide' : 'Show'} floodplains
-        </button>
+          <p className="text-neutral-600">
+            Toggle every BC-designated floodplain visible on the map, not just this property's — same dataset as the
+            flood badge above. Click a shaded area for its name and source.
+          </p>
+        </InfoTooltip>
 
-        <button
-          type="button"
-          onClick={toggleCrimeOverlay}
-          disabled={crimeOverlayLoading}
-          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm disabled:cursor-wait disabled:opacity-60 ${
-            showCrimeOverlay
-              ? 'border-orange-600 bg-orange-600 text-white'
-              : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
-          }`}
-          title="Shade BC by Crime Severity Index — solid colour for the 7 named metro areas with their own number, a lighter dashed-outline background for the rest of the province sharing one province-wide figure. Not tied to any specific address."
+        <InfoTooltip
+          side="left"
+          trigger={
+            <button
+              type="button"
+              onClick={toggleCrimeOverlay}
+              disabled={crimeOverlayLoading}
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm disabled:cursor-wait disabled:opacity-60 ${
+                showCrimeOverlay
+                  ? 'border-orange-600 bg-orange-600 text-white'
+                  : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-sm"
+                style={{ backgroundColor: showCrimeOverlay ? '#fff' : CRIME_OVERLAY_COLORS.elevated }}
+              />
+              {crimeOverlayLoading ? 'Loading…' : showCrimeOverlay ? 'Hide crime overlay' : 'Show crime overlay'}
+            </button>
+          }
         >
-          <span
-            className="h-2 w-2 rounded-sm"
-            style={{ backgroundColor: showCrimeOverlay ? '#fff' : CRIME_OVERLAY_COLORS.elevated }}
-          />
-          {crimeOverlayLoading ? 'Loading…' : showCrimeOverlay ? 'Hide crime overlay' : 'Show crime overlay'}
-        </button>
+          <p className="text-neutral-600">
+            Shade BC by Crime Severity Index — solid colour for the 7 named metro areas with their own number, a
+            lighter dashed-outline background for the rest of the province sharing one province-wide figure. Not
+            tied to any specific address.
+          </p>
+        </InfoTooltip>
 
         {crimeOverlayError && (
           <p className="max-w-[220px] rounded-md border border-red-300 bg-red-50 px-2 py-1 text-right text-[11px] text-red-700 shadow-sm">
