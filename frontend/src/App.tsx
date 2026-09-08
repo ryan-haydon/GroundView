@@ -7,6 +7,7 @@ import {
   fetchPropertyRiskProfile,
   fetchWalkability,
   FIRST_RESPONDER_COLORS,
+  type AssessedValueResult,
   type CrimeResult,
   type FireHistoryResult,
   type FireRiskTier,
@@ -20,12 +21,11 @@ import {
   type ZoningResult,
 } from './lib/api';
 
-// v1 per the design brief: agent and homeowner are the two lowest-
-// complexity roles, built first. Underwriter and municipal planner are real
-// designed roles too, deliberately deferred — see the brief's "Deferred to
-// a later phase" section — so they render as disabled cards below, not
-// omitted entirely.
-type Role = 'agent' | 'homeowner';
+// v1 per the design brief: agent, homeowner, and underwriter are built.
+// Municipal planner is a real designed role too, deliberately deferred —
+// see the brief's "Deferred to a later phase" section — so it renders as a
+// disabled card below, not omitted entirely.
+type Role = 'agent' | 'homeowner' | 'underwriter';
 
 function RoleCard({
   title,
@@ -84,7 +84,7 @@ function RolePicker({ onSelect }: { onSelect: (role: Role) => void }) {
         <RoleCard
           title="Underwriter"
           description="Full hazard detail, structural data, insurability indicators."
-          disabled
+          onClick={() => onSelect('underwriter')}
         />
         <RoleCard
           title="Real Estate Agent"
@@ -348,6 +348,17 @@ function crimeSeverityStyle(value: number): string {
   if (value <= 115) return 'bg-yellow-100 text-yellow-800';
   if (value <= 160) return 'bg-orange-100 text-orange-800';
   return 'bg-red-100 text-red-800';
+}
+
+// Same 85/115/160 breakpoints as crimeSeverityStyle, just the dot-only
+// version for the Underwriter view's Hazard Detail rows (DisclosureRow-
+// style dot + label + value), which needs a plain colour, not a full badge
+// className.
+function crimeSeverityDot(value: number): string {
+  if (value <= 85) return 'bg-neutral-400';
+  if (value <= 115) return 'bg-yellow-500';
+  if (value <= 160) return 'bg-orange-500';
+  return 'bg-red-500';
 }
 
 function trendArrow(current: number, prior: number | null): string {
@@ -717,6 +728,149 @@ function ZoningDevelopmentCard({
   );
 }
 
+// A DisclosureRow-style dot + label + value line, plus a wrapped detail
+// line underneath — Underwriter's Hazard Detail card wants the full
+// underlying number for every hazard, not just the collapsed tier the
+// other roles' badges lead with.
+function HazardRow({ dotColor, label, value, detail }: { dotColor: string; label: string; value: string; detail: string }) {
+  return (
+    <div className="py-1.5">
+      <div className="flex items-center gap-2">
+        <span className={`h-1.5 w-1.5 flex-none rounded-full ${dotColor}`} />
+        <span className="flex-1 text-neutral-400">{label}</span>
+        <span className="text-right text-neutral-800">{value}</span>
+      </div>
+      <p className="mt-0.5 pl-3.5 text-[11px] leading-snug text-neutral-400">{detail}</p>
+    </div>
+  );
+}
+
+// Underwriter-only: the same four hazard connectors every role sees, but
+// with the real underlying number for each instead of a collapsed tier —
+// "full hazard detail" per the role picker's own description. When a
+// connector is unavailable, the detail line shows its actual `reason`
+// rather than a bare dash, same "always say why" posture as NotAvailableBadge.
+function HazardDetailCard({ profile }: { profile: PropertyRiskProfile }) {
+  const { flood, fireHistory, seismic, crime } = profile;
+
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-xs">
+      <PanelHeading title="Hazard Detail" />
+      <div className="divide-y divide-neutral-100">
+        <HazardRow
+          dotColor={flood.available ? 'bg-amber-500' : 'bg-neutral-300'}
+          label="Flood"
+          value={flood.available ? 'In mapped floodplain' : 'No study on file'}
+          detail={
+            flood.available
+              ? flood.features[0]?.floodplainName?.trim() || flood.features[0]?.featureName || 'unnamed study area'
+              : flood.reason
+          }
+        />
+        <HazardRow
+          dotColor={fireHistory.available ? HAZARD_TIER_DOT[fireHistory.tier] : 'bg-neutral-300'}
+          label="Wildfire history"
+          value={fireHistory.available ? fireHistory.tier : 'N/A'}
+          detail={
+            fireHistory.available
+              ? `${fireHistory.annualizedHaPerYear.toLocaleString()} ha/yr · ${fireHistory.fireCount} fire${fireHistory.fireCount === 1 ? '' : 's'}, ${fireHistory.totalHectares.toLocaleString()} ha total · within ${fireHistory.radiusKm}km since ${fireHistory.recordStartYear}`
+              : fireHistory.reason
+          }
+        />
+        <HazardRow
+          dotColor={seismic.available ? HAZARD_TIER_DOT[seismic.tier] : 'bg-neutral-300'}
+          label="Seismic hazard"
+          value={seismic.available ? seismic.tier : 'N/A'}
+          detail={
+            seismic.available
+              ? `${seismic.pga.toFixed(3)}g PGA at Site Class ${seismic.siteClass} · ${seismic.probabilityLabel}`
+              : seismic.reason
+          }
+        />
+        <HazardRow
+          dotColor={crime.available ? crimeSeverityDot(crime.severityIndex) : 'bg-neutral-300'}
+          label="Crime"
+          value={crime.available ? crime.severityIndex.toLocaleString() : 'N/A'}
+          detail={
+            crime.available
+              ? `${crime.ratePer100k.toLocaleString()} incidents/100k · ${crime.geographyName}, ${crime.year}${crime.isProvincialFallback ? ' (provincial fallback)' : ''}`
+              : crime.reason
+          }
+        />
+      </div>
+    </div>
+  );
+}
+
+function formatCurrency(value: number): string {
+  return `$${value.toLocaleString()}`;
+}
+
+// Underwriter-only. "Structural" is mostly an honest gap, disclosed via the
+// info icon rather than glossed over: year built (Vancouver's assessed-
+// value connector only) is the one real structural attribute any connector
+// in this app has — no construction type, square footage, or roof age
+// exists anywhere in this build's data. Zoning sits here too, not just in
+// the Agent view — occupancy/permitted-use class is real underwriting input.
+function AssessmentStructuralCard({
+  assessedValue,
+  zoning,
+}: {
+  assessedValue: AssessedValueResult;
+  zoning: ZoningResult;
+}) {
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-xs">
+      <PanelHeading
+        title="Assessment & Structural"
+        info={
+          <p className="text-neutral-600">
+            No construction type, square footage, roof age, or other structural attributes are available from any
+            connector in this build — only what BC Assessment's own municipal data and zoning classification
+            provide. An invented structural attribute would be worse than this honest gap.
+          </p>
+        }
+      />
+      <div className="divide-y divide-neutral-100">
+        <div className="flex items-center justify-between gap-2 py-1.5">
+          <span className="text-neutral-400">Assessed value</span>
+          <span className="text-right text-neutral-800">
+            {assessedValue.available ? formatCurrency(assessedValue.totalValue) : 'N/A'}
+          </span>
+        </div>
+        {assessedValue.available ? (
+          <>
+            <div className="flex items-center justify-between gap-2 py-1.5">
+              <span className="text-neutral-400">Land / Improvements</span>
+              <span className="text-right font-mono text-neutral-800">
+                {formatCurrency(assessedValue.landValue)} / {formatCurrency(assessedValue.improvementValue)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 py-1.5">
+              <span className="text-neutral-400">Assessment year</span>
+              <span className="text-right text-neutral-800">{assessedValue.assessmentYear}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 py-1.5">
+              <span className="text-neutral-400">Year built</span>
+              <span className="text-right text-neutral-800">{assessedValue.yearBuilt ?? 'N/A'}</span>
+            </div>
+          </>
+        ) : (
+          <p className="py-1.5 text-[11px] leading-snug text-neutral-400">{assessedValue.reason}</p>
+        )}
+        <div className="flex items-center justify-between gap-2 py-1.5">
+          <span className="text-neutral-400">Zoning</span>
+          <span className="text-right text-neutral-800">
+            {zoning.available
+              ? `${zoning.zoneCode}${zoning.zoneDescription ? ` — ${zoning.zoneDescription}` : ''}`
+              : 'N/A'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Same three "nearest ___" buttons as before, just stacked vertically for
 // the sidebar column instead of side-by-side — a narrow column reads better
 // as a list than as flex-wrapped buttons fighting for width.
@@ -903,10 +1057,14 @@ export default function App() {
         <div className="flex flex-none items-center gap-2 pt-1">
           <span
             className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium ${
-              role === 'agent' ? 'border border-neutral-300 text-neutral-600' : 'bg-emerald-100 text-emerald-800'
+              role === 'agent'
+                ? 'border border-neutral-300 text-neutral-600'
+                : role === 'homeowner'
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-indigo-100 text-indigo-800'
             }`}
           >
-            {role === 'agent' ? 'Agent View' : 'Homeowner View'}
+            {role === 'agent' ? 'Agent View' : role === 'homeowner' ? 'Homeowner View' : 'Underwriter View'}
           </span>
           <button
             type="button"
@@ -942,10 +1100,10 @@ export default function App() {
             <FireHistoryBadge fireHistory={profile.fireHistory} />
             <SeismicBadge seismic={profile.seismic} />
             <CrimeBadge crime={profile.crime} />
-            {role === 'agent' ? (
-              <ZoningBadge zoning={profile.zoning} />
-            ) : (
+            {role === 'homeowner' ? (
               <WalkabilityBadge walkability={walkability} loading={walkabilityLoading} />
+            ) : (
+              <ZoningBadge zoning={profile.zoning} />
             )}
           </div>
 
@@ -954,32 +1112,7 @@ export default function App() {
       )}
 
       {profile &&
-        (role === 'agent' ? (
-          // The map is the primary surface for this view — everything else
-          // (disclosure, zoning, comps, emergency response) is reference
-          // detail that lives beside it in a scrollable sidebar, not stacked
-          // above it pushing it down to a sliver. See PanelHeading for how
-          // each card keeps its explanatory prose out of the way too.
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
-            <div className="min-h-0 overflow-hidden rounded-lg border border-neutral-200 lg:col-span-2">
-              <RiskMap profile={profile} responder={activeResponder} />
-            </div>
-            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5 lg:col-span-1">
-              <EmergencyResponseCard
-                activeResponder={activeResponder}
-                responderLoading={responderLoading}
-                onFindResponder={handleFindResponder}
-              />
-              <DisclosureWatchCard profile={profile} />
-              <ZoningDevelopmentCard
-                zoning={profile.zoning}
-                walkability={walkability}
-                walkabilityLoading={walkabilityLoading}
-              />
-              <ComparableSalesCard />
-            </div>
-          </div>
-        ) : (
+        (role === 'homeowner' ? (
           <>
             <div className="flex-none rounded-md border border-neutral-200 bg-white px-3 py-2">
               <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
@@ -1000,6 +1133,41 @@ export default function App() {
               <RiskMap profile={profile} responder={activeResponder} />
             </div>
           </>
+        ) : (
+          // The map is the primary surface for both these views — everything
+          // else is reference detail that lives beside it in a scrollable
+          // sidebar, not stacked above it pushing it down to a sliver. See
+          // PanelHeading for how each card keeps its explanatory prose out
+          // of the way too. Agent and Underwriter share this shell and only
+          // the sidebar's cards differ.
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
+            <div className="min-h-0 overflow-hidden rounded-lg border border-neutral-200 lg:col-span-2">
+              <RiskMap profile={profile} responder={activeResponder} />
+            </div>
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5 lg:col-span-1">
+              <EmergencyResponseCard
+                activeResponder={activeResponder}
+                responderLoading={responderLoading}
+                onFindResponder={handleFindResponder}
+              />
+              {role === 'agent' ? (
+                <>
+                  <DisclosureWatchCard profile={profile} />
+                  <ZoningDevelopmentCard
+                    zoning={profile.zoning}
+                    walkability={walkability}
+                    walkabilityLoading={walkabilityLoading}
+                  />
+                  <ComparableSalesCard />
+                </>
+              ) : (
+                <>
+                  <HazardDetailCard profile={profile} />
+                  <AssessmentStructuralCard assessedValue={profile.assessedValue} zoning={profile.zoning} />
+                </>
+              )}
+            </div>
+          </div>
         ))}
     </div>
   );
