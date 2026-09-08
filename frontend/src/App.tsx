@@ -14,6 +14,8 @@ import {
   type FirstResponderType,
   type FloodResult,
   type PropertyRiskProfile,
+  type SeismicResult,
+  type SeismicRiskTier,
   type WalkabilityResult,
   type ZoningResult,
 } from './lib/api';
@@ -104,16 +106,20 @@ function RolePicker({ onSelect }: { onSelect: (role: Role) => void }) {
   );
 }
 
-// This scale is ours, not an official one — see fireHistory.ts for the
-// hand-set, empirically-checked-but-not-calibrated thresholds behind it.
-const FIRE_HISTORY_STYLES: Record<FireRiskTier, string> = {
+// Shared Low/Moderate/Elevated/High colour vocabulary — used by both the
+// fire history and seismic badges below, since both are hand-set,
+// empirically-checked-but-not-calibrated hazard tiers with the same four
+// severity levels (see fireHistory.ts and seismic.ts for each one's own
+// thresholds). FireRiskTier and SeismicRiskTier are structurally identical
+// string unions, so either type indexes this fine.
+const HAZARD_TIER_STYLES: Record<FireRiskTier, string> = {
   Low: 'bg-neutral-100 text-neutral-700',
   Moderate: 'bg-yellow-100 text-yellow-800',
   Elevated: 'bg-orange-100 text-orange-800',
   High: 'bg-red-100 text-red-800',
 };
 
-const FIRE_HISTORY_DOT: Record<FireRiskTier, string> = {
+const HAZARD_TIER_DOT: Record<FireRiskTier, string> = {
   Low: 'bg-neutral-400',
   Moderate: 'bg-yellow-500',
   Elevated: 'bg-orange-500',
@@ -127,6 +133,15 @@ const FIRE_HISTORY_THRESHOLDS: Array<{ tier: FireRiskTier; label: string }> = [
   { tier: 'Moderate', label: 'up to 50 ha/yr' },
   { tier: 'Elevated', label: 'up to 300 ha/yr' },
   { tier: 'High', label: 'over 300 ha/yr' },
+];
+
+// Mirrors the thresholds in backend/src/connectors/seismic.ts — keep these
+// two in sync if the model changes.
+const SEISMIC_THRESHOLDS: Array<{ tier: SeismicRiskTier; label: string }> = [
+  { tier: 'Low', label: 'up to 0.15g' },
+  { tier: 'Moderate', label: 'up to 0.35g' },
+  { tier: 'Elevated', label: 'up to 0.65g' },
+  { tier: 'High', label: 'over 0.65g' },
 ];
 
 // The dashed pill is the visible "this is missing data" signal — deliberately
@@ -167,7 +182,7 @@ function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
     <InfoTooltip
       trigger={
         <span
-          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${FIRE_HISTORY_STYLES[fireHistory.tier]}`}
+          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${HAZARD_TIER_STYLES[fireHistory.tier]}`}
         >
           Fire History Score: {fireHistory.tier}
         </span>
@@ -189,7 +204,7 @@ function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
             }`}
           >
             <span className="flex items-center gap-1.5">
-              <span className={`h-1.5 w-1.5 rounded-full ${FIRE_HISTORY_DOT[tier]}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${HAZARD_TIER_DOT[tier]}`} />
               {tier}
             </span>
             <span className="font-mono text-[11px]">{label}</span>
@@ -206,6 +221,61 @@ function FireHistoryBadge({ fireHistory }: { fireHistory: FireHistoryResult }) {
       <p className="text-[11px] text-neutral-400">
         Hand-set thresholds, checked against real BC examples — not a statistically calibrated model. Source:
         National Fire Database (NRCan).
+      </p>
+    </InfoTooltip>
+  );
+}
+
+function SeismicBadge({ seismic }: { seismic: SeismicResult }) {
+  if (!seismic.available) {
+    return <NotAvailableBadge label="Seismic hazard" reason={seismic.reason} />;
+  }
+
+  return (
+    <InfoTooltip
+      trigger={
+        <span
+          className={`inline-flex cursor-help items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${HAZARD_TIER_STYLES[seismic.tier]}`}
+        >
+          Seismic Hazard: {seismic.tier}
+        </span>
+      }
+    >
+      <p className="mb-2 text-[13px] font-semibold text-neutral-900">How this score is calculated</p>
+      <p className="mb-2.5">
+        Peak ground acceleration (PGA) from Natural Resources Canada's live seismic hazard model — the same
+        government-maintained model structural engineers use for real building design, not an estimate. Calculated
+        at Site Class C (a generic firm-ground reference; this doesn't reflect this property's actual soil) for a{' '}
+        <strong className="text-neutral-900">{seismic.probabilityLabel}</strong> chance of exceedance — the
+        building code's own primary design probability.
+      </p>
+
+      <ul className="mb-2.5 divide-y divide-neutral-100 rounded-md border border-neutral-100">
+        {SEISMIC_THRESHOLDS.map(({ tier, label }) => (
+          <li
+            key={tier}
+            className={`flex items-center justify-between px-2 py-1 ${
+              tier === seismic.tier ? 'bg-neutral-50 font-medium text-neutral-900' : ''
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <span className={`h-1.5 w-1.5 rounded-full ${HAZARD_TIER_DOT[tier]}`} />
+              {tier}
+            </span>
+            <span className="font-mono text-[11px]">{label}</span>
+          </li>
+        ))}
+      </ul>
+
+      <p className="mb-2.5 rounded-md bg-neutral-50 px-2 py-1.5">
+        This property: <strong className="text-neutral-900">{seismic.pga.toFixed(3)}g</strong> PGA at Site Class{' '}
+        {seismic.siteClass} → <strong className="text-neutral-900">{seismic.tier}</strong>.
+      </p>
+
+      <p className="text-[11px] text-neutral-400">
+        Hand-set thresholds, checked against real BC examples (Prince George/Kelowna/Kamloops ≈ Low, Chilliwack ≈
+        Moderate, Vancouver/Nanaimo ≈ Elevated, Victoria/Tofino ≈ High) — not an official risk classification.
+        Source: {seismic.source}.
       </p>
     </InfoTooltip>
   );
@@ -621,6 +691,7 @@ function HomeownerPanel({
       <div className="flex flex-wrap gap-2">
         <FloodBadge flood={profile.flood} />
         <FireHistoryBadge fireHistory={profile.fireHistory} />
+        <SeismicBadge seismic={profile.seismic} />
         <CrimeBadge crime={profile.crime} />
         <WalkabilityBadge walkability={walkability} loading={walkabilityLoading} />
       </div>
@@ -817,6 +888,7 @@ export default function App() {
               <div className="mt-1 flex flex-wrap gap-2">
                 <FloodBadge flood={profile.flood} />
                 <FireHistoryBadge fireHistory={profile.fireHistory} />
+                <SeismicBadge seismic={profile.seismic} />
                 <CrimeBadge crime={profile.crime} />
                 <ZoningBadge zoning={profile.zoning} />
               </div>

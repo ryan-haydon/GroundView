@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { geocodeAddress } from '../connectors/geocode.js';
 import { checkFloodplain } from '../connectors/flood.js';
 import { checkFireHistory } from '../connectors/fireHistory.js';
+import { checkSeismic } from '../connectors/seismic.js';
 import { checkCrimeSeverity } from '../connectors/crime.js';
 import { checkZoning } from '../connectors/zoning.js';
 import type { PropertyRiskProfile } from '../types.js';
@@ -20,14 +21,15 @@ propertyRouter.get('/property', async (req, res) => {
     // Independent connectors, fan out in parallel — this is the pattern the
     // rest of the free-tier sources should follow as they're added.
     // Walkability is NOT here — see routes/walkability.ts for why.
-    const [flood, fireHistory, crime, zoning] = await Promise.all([
+    const [flood, fireHistory, seismic, crime, zoning] = await Promise.all([
       checkFloodplain(geocode.lat, geocode.lng),
       checkFireHistory(geocode.lat, geocode.lng),
+      checkSeismic(geocode.lat, geocode.lng),
       checkCrimeSeverity(geocode.lat, geocode.lng),
       checkZoning(geocode.matchedName, geocode.lat, geocode.lng),
     ]);
 
-    const profile: PropertyRiskProfile = { address, geocode, flood, fireHistory, crime, zoning };
+    const profile: PropertyRiskProfile = { address, geocode, flood, fireHistory, seismic, crime, zoning };
     res.json(profile);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error';

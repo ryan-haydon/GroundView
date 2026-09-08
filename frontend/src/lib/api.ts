@@ -45,6 +45,16 @@ export type FireHistoryResult =
     }
   | { available: false; reason: string; source: string };
 
+export type SeismicRiskTier = 'Low' | 'Moderate' | 'Elevated' | 'High';
+
+// Peak ground acceleration (g) from NRCan's live NBCC 2020 Seismic Hazard
+// Tool — see backend/src/types.ts for why this is always available:true on
+// a successful query, and backend/src/connectors/seismic.ts for the
+// Site Class C / 2%-in-50-years choice and the tier calibration.
+export type SeismicResult =
+  | { available: true; pga: number; siteClass: string; probabilityLabel: string; tier: SeismicRiskTier; source: string }
+  | { available: false; reason: string; source: string };
+
 // Two real Statistics Canada statistics, not one number covering both angles
 // — see backend/src/types.ts for why. severityIndex (national 2006
 // baseline = 100) already blends frequency and severity; ratePer100k is the
@@ -87,6 +97,7 @@ export interface PropertyRiskProfile {
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
+  seismic: SeismicResult;
   crime: CrimeResult;
   zoning: ZoningResult;
 }

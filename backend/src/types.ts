@@ -56,6 +56,31 @@ export type FireHistoryResult =
     }
   | { available: false; reason: string; source: string };
 
+export type SeismicRiskTier = 'Low' | 'Moderate' | 'Elevated' | 'High';
+
+// Peak ground acceleration (in g) from NRCan's live NBCC 2020 Seismic Hazard
+// Tool — the same government-maintained CanadaSHM6 model structural
+// engineers use for real building design under the current building code,
+// not an estimate or a third-party product. Queried at Site Class C (the
+// code's long-standing generic "firm ground" reference condition — this
+// app has no data on any specific property's actual soil) and the code's
+// own primary design probability, 2% chance of exceedance in 50 years
+// (roughly a 1-in-2475-year event). Always `available: true` on a
+// successful query: unlike the flood dataset's studied-areas-only
+// coverage, CanadaSHM6 is interpolated across the whole country, so there's
+// no "outside coverage" case for any BC address — `available: false` here
+// means the query itself failed, not "no data."
+export type SeismicResult =
+  | {
+      available: true;
+      pga: number;
+      siteClass: string;
+      probabilityLabel: string;
+      tier: SeismicRiskTier;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 // Two real Statistics Canada statistics, not one number pretending to cover
 // both angles. `severityIndex` (table 35-10-0026) is, despite the name,
 // already "a weighted volume measure of crime" per StatCan's own methodology
@@ -174,6 +199,7 @@ export interface PropertyRiskProfile {
   geocode: GeocodeResult;
   flood: FloodResult;
   fireHistory: FireHistoryResult;
+  seismic: SeismicResult;
   crime: CrimeResult;
   zoning: ZoningResult;
 }
