@@ -17,6 +17,36 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// A user's typed abbreviation, normalized to how NRCan's Geolocator spells
+// street types out in full in its own candidate names — confirmed live this
+// matters, not a defensive guess: geocoding "1200 Alberni St, Vancouver,
+// BC" returns "Alberni Street, Vancouver, British Columbia" as a real
+// candidate, but a plain-string comparison of "alberni st" against
+// "alberni street" never recognized it as a match, so the correct
+// candidate — sitting right there in the results — was skipped in favour
+// of a wrong "Port Alberni" city-level match that happened to rank first.
+const STREET_TYPE_EXPANSIONS: Record<string, string> = {
+  ST: 'STREET',
+  AVE: 'AVENUE',
+  DR: 'DRIVE',
+  BLVD: 'BOULEVARD',
+  RD: 'ROAD',
+  PL: 'PLACE',
+  CRES: 'CRESCENT',
+  LN: 'LANE',
+  CT: 'COURT',
+  TERR: 'TERRACE',
+  HWY: 'HIGHWAY',
+  SQ: 'SQUARE',
+};
+
+function normalizeStreetTypeWords(street: string): string {
+  return street
+    .split(' ')
+    .map((word) => STREET_TYPE_EXPANSIONS[word.toUpperCase()] ?? word)
+    .join(' ');
+}
+
 /**
  * The Geolocator's "locate" candidates for a street address are NOT sorted
  * by relevance to the query — verified live with a real, existing address:
@@ -31,14 +61,17 @@ function sleep(ms: number) {
  */
 export function extractQueryStreetAndLocality(address: string): { street: string; locality: string | null } {
   const parts = address.split(',').map((p) => p.trim());
-  const street = (parts[0] ?? '').replace(/^\d+[a-zA-Z]?\s+/, '').trim().toLowerCase();
+  const street = normalizeStreetTypeWords((parts[0] ?? '').replace(/^\d+[a-zA-Z]?\s+/, '').trim()).toLowerCase();
   const locality = parts.length > 1 ? parts[1].toLowerCase() : null;
   return { street, locality };
 }
 
 function candidateStreetAndLocality(name: string): { street: string; locality: string | null } {
   const parts = name.split(',').map((p) => p.trim());
-  return { street: (parts[0] ?? '').toLowerCase(), locality: parts.length > 1 ? parts[1].toLowerCase() : null };
+  return {
+    street: normalizeStreetTypeWords(parts[0] ?? '').toLowerCase(),
+    locality: parts.length > 1 ? parts[1].toLowerCase() : null,
+  };
 }
 
 /**
@@ -48,11 +81,19 @@ function candidateStreetAndLocality(name: string): { street: string; locality: s
  * matches the query, over just taking the API's first result — is directly
  * testable against a deliberately-unordered candidate list, without a live
  * call. Never mutates or assumes the input is sorted.
+ *
+ * `exact: false` is a real, distinct signal from just "which candidate did
+ * we pick" — confirmed live that NRCan's own search can return results for
+ * a query and still not include a genuine match anywhere in them (Vancouver
+ * numbered avenues: querying "West 61st Avenue" gets back 20+ *other*
+ * "West Nth Avenue" streets, never 61st itself). `exact: false` is what
+ * tells geocodeAddress it's about to hand back a low-confidence guess, so
+ * it's worth cross-checking against a second geocoder before trusting it.
  */
 export function pickBestGeolocatorCandidate(
   results: RawGeolocatorResult[],
   address: string,
-): RawGeolocatorResult {
+): { candidate: RawGeolocatorResult; exact: boolean } {
   const locateCandidates = results.filter((r) => r.key === 'locate' && r.category !== 'Intersection');
   const { street: queryStreet, locality: queryLocality } = extractQueryStreetAndLocality(address);
 
@@ -66,13 +107,11 @@ export function pickBestGeolocatorCandidate(
     ? locateCandidates.find((r) => candidateStreetAndLocality(r.name).street === queryStreet)
     : undefined;
 
-  return (
-    exactStreetAndLocality ??
-    exactStreetOnly ??
-    locateCandidates[0] ??
-    results.find((r) => r.key === 'locate') ??
-    results[0]
-  );
+  const exactMatch = exactStreetAndLocality ?? exactStreetOnly;
+  if (exactMatch) return { candidate: exactMatch, exact: true };
+
+  const fallback = locateCandidates[0] ?? results.find((r) => r.key === 'locate') ?? results[0];
+  return { candidate: fallback, exact: false };
 }
 
 const PHOTON_BASE = 'https://photon.komoot.io/api/';
@@ -94,15 +133,15 @@ interface PhotonFeature {
 
 /**
  * Fallback geocode via Photon (the same service autocomplete.ts already
- * uses for typeahead) — tried only after NRCan's Geolocator has exhausted
- * all 3 retries above and still come back empty. NRCan's ~2-in-5 empty-
- * result rate (see geocodeAddress's comment) is a real reliability gap in a
- * free government service; rather than surfacing that as a dead-end error
- * to the user, a second live geocoder is tried before giving up entirely.
- * `source` on the returned result always says "Photon" when this path is
- * used, never silently presented as if it came from NRCan — the whole point
- * of tracking source per connector in this app is that a user can tell
- * which service actually answered.
+ * uses for typeahead) — tried whenever NRCan's Geolocator can't produce a
+ * confident answer: either it exhausted all 3 retries and came back empty
+ * (NRCan's ~2-in-5 empty-result rate — see geocodeAddress's comment), or it
+ * returned candidates but none was a genuine street match (see
+ * pickBestGeolocatorCandidate's `exact` flag). `source` on the returned
+ * result always says "Photon" when this path is used, never silently
+ * presented as if it came from NRCan — the whole point of tracking source
+ * per connector in this app is that a user can tell which service actually
+ * answered.
  */
 async function queryPhotonFallback(address: string): Promise<GeocodeResult | null> {
   const url = new URL(PHOTON_BASE);
@@ -140,7 +179,7 @@ async function queryPhotonFallback(address: string): Promise<GeocodeResult | nul
     lng,
     province: best.properties.state ?? null,
     category: best.properties.type === 'house' ? 'House' : (best.properties.type ?? null),
-    source: 'Photon (fallback — NRCan Geolocator returned no results)',
+    source: 'Photon (fallback — NRCan Geolocator had no confident match for this address)',
   };
 }
 
@@ -176,6 +215,23 @@ async function queryGeolocator(address: string): Promise<RawGeolocatorResult[]> 
  * mitigation, not a fix. If all 3 retries still come back empty, this falls
  * through to queryPhotonFallback below rather than failing the whole
  * lookup — a second live geocoder, not just more retries against the first.
+ *
+ * A SECOND, DIFFERENT REAL BUG FOUND LIVE, NOT JUST THE ABOVE: NRCan
+ * returning *some* candidates doesn't mean it returned a correct one.
+ * Confirmed live, reproducibly, not flaky: geocoding "871 West 61st Avenue,
+ * Vancouver, BC" returns 22 candidates and every one of them is a
+ * *different* numbered avenue ("West 49th", "West 32nd", "West 7th", ...) —
+ * "West 61st Avenue" itself never appears anywhere in the response, for
+ * this query or for most other "West Nth Avenue" queries tried. NRCan's own
+ * search appears to weight the specific ordinal number weakly and returns a
+ * fairly arbitrary "West Nth Avenue" grab-bag instead. Photon, tested live
+ * against the same address, resolves it exactly: a real house-number-level
+ * point (1200 Alberni St's OSM building, in the 61st Avenue case a real
+ * semi-detached house). So whenever pickBestGeolocatorCandidate reports
+ * `exact: false` — meaning nothing in NRCan's own results actually matched
+ * the requested street — this cross-checks with Photon and prefers ITS
+ * answer when Photon found one, rather than trusting NRCan's best-available
+ * guess. Only falls through to that guess when Photon has nothing either.
  */
 export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   let results: RawGeolocatorResult[] = [];
@@ -206,15 +262,20 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult> {
   // whole point is resolving to one real parcel, not a neighbourhood centroid;
   // among those, prefer one whose own street name (and locality, if the query
   // gave one) actually matches what was searched for.
-  const best = pickBestGeolocatorCandidate(results, address);
+  const picked = pickBestGeolocatorCandidate(results, address);
+
+  if (!picked.exact) {
+    const crossCheck = await queryPhotonFallback(address);
+    if (crossCheck) return crossCheck;
+  }
 
   return {
     query: address,
-    matchedName: best.name,
-    lat: best.lat,
-    lng: best.lng,
-    province: best.province,
-    category: best.category,
+    matchedName: picked.candidate.name,
+    lat: picked.candidate.lat,
+    lng: picked.candidate.lng,
+    province: picked.candidate.province,
+    category: picked.candidate.category,
     source: 'NRCan Geolocator API',
   };
 }
