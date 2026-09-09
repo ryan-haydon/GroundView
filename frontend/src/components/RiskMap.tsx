@@ -10,6 +10,7 @@ import {
   type AssessedValueResult,
   type FirstResponderResult,
   type FirstResponderType,
+  type NearbyPermit,
   type NearbySchool,
   type PropertyRiskProfile,
 } from '../lib/api';
@@ -45,11 +46,54 @@ function assessedValuePopupHtml(assessedValue: AssessedValueResult): string {
   );
 }
 
+// Same word-casing cleanup as App.tsx's titleCaseStreet, duplicated rather
+// than shared — this file builds a raw HTML string for a MapLibre popup, not
+// JSX, so pulling in a cross-file helper buys nothing. "833 W PENDER
+// STREET, Vancouver, BC V6C 1K7" -> "833 W Pender Street"; trailing
+// city/province/postal is dropped since the pin itself is already at the
+// exact point.
+function titleCaseStreet(address: string): string {
+  const street = address.split(',')[0] ?? address;
+  return street
+    .toLowerCase()
+    .split(' ')
+    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+}
+
+function formatPermitDate(isoDate: string): string {
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return d.toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+// The "most critical info" for a permit pin, per the sidebar list it's
+// clicked from (App.tsx's NearbyPermitsSection) — type of work, value, and
+// issue date are what makes one permit worth raising in a listing
+// conversation over another; the permit number is included as a footer for
+// anyone who wants to look the real record up on Vancouver's open data
+// portal, not as a headline figure.
+function permitPopupHtml(permit: NearbyPermit): string {
+  return (
+    `<div style="font:12px system-ui;line-height:1.4;max-width:240px">` +
+    `<strong>${permit.typeOfWork}</strong><br/>` +
+    `${titleCaseStreet(permit.address)}<br/>` +
+    `${formatCurrency(permit.projectValue)} · issued ${formatPermitDate(permit.issueDate)}<br/>` +
+    `<span style="color:#78716c">Permit ${permit.permitNumber}</span>` +
+    `</div>`
+  );
+}
+
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
   // Only the most recently clicked "nearest ___" result, if any — see
   // App.tsx's handleFindResponder for why only one is ever kept at a time.
   responder: { type: FirstResponderType; result: FirstResponderResult } | null;
+  // The permit most recently clicked in the sidebar's "Recent building
+  // permits" list, if any — same "only one at a time" pattern as responder,
+  // for the same reason: several pins from unrelated list rows would read
+  // as clutter, not as a specific answer to "show me that one on the map."
+  selectedPermit?: NearbyPermit | null;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -127,11 +171,12 @@ const SCHOOLS_SOURCE = 'schools';
 const SCHOOLS_LAYER = 'schools-circle';
 const SCHOOLS_COLOR = '#7C3AED';
 
-export function RiskMap({ profile, responder }: RiskMapProps) {
+export function RiskMap({ profile, responder, selectedPermit = null }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const responderMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const permitMarkerRef = useRef<maplibregl.Marker | null>(null);
   const crimeOverlayPopupRef = useRef<maplibregl.Popup | null>(null);
   const crimeOverlayLoadedRef = useRef(false);
   const floodplainPopupRef = useRef<maplibregl.Popup | null>(null);
@@ -638,6 +683,29 @@ export function RiskMap({ profile, responder }: RiskMapProps) {
     // `responder` can be non-null, this effect can just run directly.
     applyResponder();
   }, [responder, profile]);
+
+  // Places (or clears) a single pin for whichever permit was most recently
+  // clicked in the sidebar list — same single-marker-at-a-time pattern as
+  // the responder effect above, and independent of it/the property effect
+  // so clicking a permit row doesn't touch either of those. Distinct green
+  // from every other marker colour in this app (teal property pin, blue/red/
+  // amber responders, purple schools) so it reads as its own thing.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    permitMarkerRef.current?.remove();
+    permitMarkerRef.current = null;
+    if (!selectedPermit) return;
+
+    map.resize();
+    permitMarkerRef.current = new maplibregl.Marker({ color: '#16A34A' })
+      .setLngLat([selectedPermit.lng, selectedPermit.lat])
+      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(permitPopupHtml(selectedPermit)))
+      .addTo(map);
+    permitMarkerRef.current.togglePopup();
+    map.flyTo({ center: [selectedPermit.lng, selectedPermit.lat], zoom: Math.max(map.getZoom(), 16) });
+  }, [selectedPermit]);
 
   return (
     <div className="relative h-full w-full">

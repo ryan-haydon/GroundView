@@ -14,6 +14,7 @@ import {
   type FirstResponderResult,
   type FirstResponderType,
   type FloodResult,
+  type NearbyPermit,
   type NearbyPermitsResult,
   type PropertyRiskProfile,
   type SeismicResult,
@@ -712,7 +713,15 @@ function formatPermitDate(isoDate: string): string {
 // Capped server-side to the PERMIT_CAP highest-value matches — `totalCount`
 // (the real, uncapped count) is always shown alongside so "12 shown" never
 // silently passes as "12 total."
-function NearbyPermitsSection({ nearbyPermits }: { nearbyPermits: NearbyPermitsResult }) {
+function NearbyPermitsSection({
+  nearbyPermits,
+  selectedPermit,
+  onSelectPermit,
+}: {
+  nearbyPermits: NearbyPermitsResult;
+  selectedPermit: NearbyPermit | null;
+  onSelectPermit: (permit: NearbyPermit) => void;
+}) {
   if (!nearbyPermits.available) {
     return (
       <div className="mt-1 border-t border-neutral-100 pt-2">
@@ -740,18 +749,30 @@ function NearbyPermitsSection({ nearbyPermits }: { nearbyPermits: NearbyPermitsR
           No permits issued within {nearbyPermits.radiusM}m in the last {nearbyPermits.windowYears} years.
         </p>
       ) : (
-        <ul className="space-y-1.5">
-          {shown.map((p) => (
-            <li key={p.permitNumber} className="flex items-start justify-between gap-2" title={p.description}>
-              <div className="min-w-0">
-                <p className="truncate text-neutral-800">
-                  {p.typeOfWork} — {titleCaseStreet(p.address)}
-                </p>
-                <p className="text-[10px] text-neutral-400">{formatPermitDate(p.issueDate)}</p>
-              </div>
-              <span className="flex-none text-right text-neutral-600">{formatCurrency(p.projectValue)}</span>
-            </li>
-          ))}
+        <ul className="space-y-1">
+          {shown.map((p) => {
+            const isSelected = selectedPermit?.permitNumber === p.permitNumber;
+            return (
+              <li key={p.permitNumber}>
+                <button
+                  type="button"
+                  onClick={() => onSelectPermit(p)}
+                  title={p.description}
+                  className={`flex w-full items-start justify-between gap-2 rounded px-1 py-0.5 text-left transition-colors ${
+                    isSelected ? 'bg-emerald-50' : 'hover:bg-neutral-50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-neutral-800">
+                      {p.typeOfWork} — {titleCaseStreet(p.address)}
+                    </p>
+                    <p className="text-[10px] text-neutral-400">{formatPermitDate(p.issueDate)}</p>
+                  </div>
+                  <span className="flex-none text-right text-neutral-600">{formatCurrency(p.projectValue)}</span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {remaining > 0 && (
@@ -766,11 +787,15 @@ function ZoningDevelopmentCard({
   walkability,
   walkabilityLoading,
   nearbyPermits,
+  selectedPermit,
+  onSelectPermit,
 }: {
   zoning: ZoningResult;
   walkability: WalkabilityResult | null;
   walkabilityLoading: boolean;
   nearbyPermits: NearbyPermitsResult;
+  selectedPermit: NearbyPermit | null;
+  onSelectPermit: (permit: NearbyPermit) => void;
 }) {
   return (
     <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-xs">
@@ -787,7 +812,8 @@ function ZoningDevelopmentCard({
               <p className="text-neutral-600">
                 "Recent building permits" below are permits already{' '}
                 <strong className="text-neutral-900">issued</strong> by the city, not pending or in-progress
-                applications — no BC municipality publishes pending applications as open data yet.
+                applications — no BC municipality publishes pending applications as open data yet. Click a permit to
+                plot it on the map.
               </p>
             </div>
           ) : undefined
@@ -810,7 +836,11 @@ function ZoningDevelopmentCard({
           <span className="text-[11px] text-neutral-400">{zoning.reason}</span>
         </div>
       )}
-      <NearbyPermitsSection nearbyPermits={nearbyPermits} />
+      <NearbyPermitsSection
+        nearbyPermits={nearbyPermits}
+        selectedPermit={selectedPermit}
+        onSelectPermit={onSelectPermit}
+      />
     </div>
   );
 }
@@ -1073,11 +1103,15 @@ export default function App() {
   // 15-30+ seconds on a bad day, and shouldn't gate every other connector).
   const [walkability, setWalkability] = useState<WalkabilityResult | null>(null);
   const [walkabilityLoading, setWalkabilityLoading] = useState(false);
+  // The permit most recently clicked in the sidebar list, if any — same
+  // "only one at a time" pattern and same per-search reset as activeResponder.
+  const [selectedPermit, setSelectedPermit] = useState<NearbyPermit | null>(null);
 
   async function handleSearch(address: string) {
     setLoading(true);
     setError(null);
     setActiveResponder(null);
+    setSelectedPermit(null);
     setWalkability(null);
     try {
       const result = await fetchPropertyRiskProfile(address);
@@ -1159,6 +1193,7 @@ export default function App() {
               setRole(null);
               setProfile(null);
               setActiveResponder(null);
+              setSelectedPermit(null);
             }}
             className="whitespace-nowrap text-xs text-neutral-400 underline hover:text-neutral-600"
           >
@@ -1229,7 +1264,7 @@ export default function App() {
           // the sidebar's cards differ.
           <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-3">
             <div className="min-h-0 overflow-hidden rounded-lg border border-neutral-200 lg:col-span-2">
-              <RiskMap profile={profile} responder={activeResponder} />
+              <RiskMap profile={profile} responder={activeResponder} selectedPermit={selectedPermit} />
             </div>
             <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-0.5 lg:col-span-1">
               <EmergencyResponseCard
@@ -1245,6 +1280,8 @@ export default function App() {
                     walkability={walkability}
                     walkabilityLoading={walkabilityLoading}
                     nearbyPermits={profile.nearbyPermits}
+                    selectedPermit={selectedPermit}
+                    onSelectPermit={setSelectedPermit}
                   />
                   <ComparableSalesCard />
                 </>
