@@ -132,6 +132,35 @@ export type SchoolsResult =
   | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
   | { available: false; reason: string; source: string };
 
+export interface NearbyPermit {
+  permitNumber: string;
+  address: string;
+  typeOfWork: string;
+  projectValue: number;
+  issueDate: string;
+  description: string;
+  lat: number;
+  lng: number;
+}
+
+// Issued building permits, not pending/rezoning applications — see
+// backend/src/types.ts for why (checked live: Vancouver's open-data catalog
+// has no dataset of pending applications) and connectors/nearbyPermits.ts
+// for the radius/window/cap this is built from. `permits` is capped by
+// project value; `totalCount` is the real, uncapped match count. Vancouver
+// only so far — same per-municipality limitation as ZoningResult.
+export type NearbyPermitsResult =
+  | {
+      available: true;
+      municipality: string;
+      permits: NearbyPermit[];
+      totalCount: number;
+      radiusM: number;
+      windowYears: number;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
@@ -142,6 +171,7 @@ export interface PropertyRiskProfile {
   zoning: ZoningResult;
   assessedValue: AssessedValueResult;
   schools: SchoolsResult;
+  nearbyPermits: NearbyPermitsResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

@@ -26,6 +26,7 @@ import { checkSeismic } from '../../src/connectors/seismic.js';
 import { checkCrimeSeverity } from '../../src/connectors/crime.js';
 import { checkZoning } from '../../src/connectors/zoning.js';
 import { checkAssessedValue } from '../../src/connectors/assessedValue.js';
+import { findNearbyPermits } from '../../src/connectors/nearbyPermits.js';
 
 const TIMEOUT_MS = 20000;
 
@@ -89,6 +90,26 @@ test(
       // this — a wide floor, not an exact-match, since assessments change
       // year to year.
       assert.ok(result.totalValue > 100000, `expected a plausible assessed value, got ${result.totalValue}`);
+    }
+  },
+);
+
+test(
+  'findNearbyPermits: a real Vancouver point returns permits sorted by project value, within the declared cap',
+  { timeout: TIMEOUT_MS },
+  async () => {
+    const result = await findNearbyPermits('Robson Street, Vancouver, British Columbia', 49.2827, -123.1207);
+    assert.equal(result.available, true);
+    if (result.available) {
+      assert.equal(result.municipality, 'Vancouver');
+      assert.ok(result.permits.length <= 12, `expected the permit list capped at 12, got ${result.permits.length}`);
+      assert.ok(result.totalCount >= result.permits.length);
+      for (let i = 1; i < result.permits.length; i++) {
+        assert.ok(
+          result.permits[i - 1].projectValue >= result.permits[i].projectValue,
+          'expected permits sorted by projectValue descending',
+        );
+      }
     }
   },
 );

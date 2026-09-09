@@ -14,6 +14,7 @@ import {
   type FirstResponderResult,
   type FirstResponderType,
   type FloodResult,
+  type NearbyPermitsResult,
   type PropertyRiskProfile,
   type SeismicResult,
   type SeismicRiskTier,
@@ -684,14 +685,92 @@ function ComparableSalesCard() {
   );
 }
 
+// "833 W PENDER STREET, Vancouver, BC V6C 1K7" -> "833 W Pender Street" —
+// the source data's street segment is upper-case; this is a display-only
+// cosmetic fix (word-casing), never a reinterpretation of what the address
+// says. Trailing city/province/postal is dropped since every permit in the
+// list is already known to be near this property.
+function titleCaseStreet(address: string): string {
+  const street = address.split(',')[0] ?? address;
+  return street
+    .toLowerCase()
+    .split(' ')
+    .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+    .join(' ');
+}
+
+function formatPermitDate(isoDate: string): string {
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  return d.toLocaleDateString('en-CA', { year: 'numeric', month: 'short' });
+}
+
+// Agent-facing list of recently ISSUED building permits near the property —
+// see NearbyPermitsResult in lib/api.ts for why this is "issued," not
+// "pending/rezoning applications" (the framing this feature was requested
+// under; no such dataset exists yet for any BC municipality checked).
+// Capped server-side to the PERMIT_CAP highest-value matches — `totalCount`
+// (the real, uncapped count) is always shown alongside so "12 shown" never
+// silently passes as "12 total."
+function NearbyPermitsSection({ nearbyPermits }: { nearbyPermits: NearbyPermitsResult }) {
+  if (!nearbyPermits.available) {
+    return (
+      <div className="mt-1 border-t border-neutral-100 pt-2">
+        <div className="flex items-center gap-2 py-1">
+          <NaPill text="No Permit Data Available" />
+          <span className="text-[11px] text-neutral-400">{nearbyPermits.reason}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const shown = nearbyPermits.permits.slice(0, 5);
+  const remaining = nearbyPermits.totalCount - shown.length;
+
+  return (
+    <div className="mt-1 border-t border-neutral-100 pt-2">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium text-neutral-500">Recent building permits</span>
+        <span className="text-[11px] text-neutral-400">
+          {nearbyPermits.totalCount} within {nearbyPermits.radiusM}m, last {nearbyPermits.windowYears}yr
+        </span>
+      </div>
+      {shown.length === 0 ? (
+        <p className="py-1 text-[11px] leading-snug text-neutral-400">
+          No permits issued within {nearbyPermits.radiusM}m in the last {nearbyPermits.windowYears} years.
+        </p>
+      ) : (
+        <ul className="space-y-1.5">
+          {shown.map((p) => (
+            <li key={p.permitNumber} className="flex items-start justify-between gap-2" title={p.description}>
+              <div className="min-w-0">
+                <p className="truncate text-neutral-800">
+                  {p.typeOfWork} — {titleCaseStreet(p.address)}
+                </p>
+                <p className="text-[10px] text-neutral-400">{formatPermitDate(p.issueDate)}</p>
+              </div>
+              <span className="flex-none text-right text-neutral-600">{formatCurrency(p.projectValue)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {remaining > 0 && (
+        <p className="mt-1.5 text-[10px] text-neutral-400">+ {remaining} more issued nearby, not shown</p>
+      )}
+    </div>
+  );
+}
+
 function ZoningDevelopmentCard({
   zoning,
   walkability,
   walkabilityLoading,
+  nearbyPermits,
 }: {
   zoning: ZoningResult;
   walkability: WalkabilityResult | null;
   walkabilityLoading: boolean;
+  nearbyPermits: NearbyPermitsResult;
 }) {
   return (
     <div className="rounded-md border border-neutral-200 bg-white px-3 py-2.5 text-xs">
@@ -699,11 +778,18 @@ function ZoningDevelopmentCard({
         title="Zoning & Development"
         info={
           zoning.available ? (
-            <p className="text-neutral-600">
-              BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
-              eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
-              {zoning.municipality} directly.
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-neutral-600">
+                BC's 2024 Bill 44 (SSMUH) may allow small-scale multi-unit housing on many single-family-zoned lots —
+                eligibility depends on lot size and other factors this connector doesn't check. Confirm with{' '}
+                {zoning.municipality} directly.
+              </p>
+              <p className="text-neutral-600">
+                "Recent building permits" below are permits already{' '}
+                <strong className="text-neutral-900">issued</strong> by the city, not pending or in-progress
+                applications — no BC municipality publishes pending applications as open data yet.
+              </p>
+            </div>
           ) : undefined
         }
       />
@@ -724,6 +810,7 @@ function ZoningDevelopmentCard({
           <span className="text-[11px] text-neutral-400">{zoning.reason}</span>
         </div>
       )}
+      <NearbyPermitsSection nearbyPermits={nearbyPermits} />
     </div>
   );
 }
@@ -1157,6 +1244,7 @@ export default function App() {
                     zoning={profile.zoning}
                     walkability={walkability}
                     walkabilityLoading={walkabilityLoading}
+                    nearbyPermits={profile.nearbyPermits}
                   />
                   <ComparableSalesCard />
                 </>

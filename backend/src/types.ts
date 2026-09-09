@@ -246,6 +246,45 @@ export type SchoolsResult =
   | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
   | { available: false; reason: string; source: string };
 
+export interface NearbyPermit {
+  permitNumber: string;
+  address: string;
+  typeOfWork: string;
+  projectValue: number;
+  issueDate: string;
+  description: string;
+  lat: number;
+  lng: number;
+}
+
+// Vancouver's own ISSUED building permits, near a point — deliberately NOT
+// "active development applications" or "rezoning," the framing the feature
+// was requested under. Checked live against Vancouver's full open-data
+// catalog (198 datasets): no dataset of pending/in-progress applications
+// exists — only this one, of permits already approved and issued. Kept
+// anyway, under its own honest name, because it's still a real answer to
+// "what's changing near this property": a $2M new-build multiplex permit
+// issued last month two doors down is exactly what an agent needs to raise
+// in a listing conversation, even though it's retrospective, not predictive.
+// `permits` is capped to the highest-`projectValue` matches within the
+// window (see connectors/nearbyPermits.ts for the radius/window/cap
+// numbers, chosen from live volume checks) — `totalCount` is the real,
+// uncapped count, so the UI can say "12 of 91 shown," not silently hide scope.
+// Scoped to Vancouver only for now, same reason as ZoningResult: this is a
+// per-municipality open-data source, not a province-wide one, and only
+// Vancouver's has been confirmed live so far.
+export type NearbyPermitsResult =
+  | {
+      available: true;
+      municipality: string;
+      permits: NearbyPermit[];
+      totalCount: number;
+      radiusM: number;
+      windowYears: number;
+      source: string;
+    }
+  | { available: false; reason: string; source: string };
+
 export interface PropertyRiskProfile {
   address: string;
   geocode: GeocodeResult;
@@ -256,6 +295,7 @@ export interface PropertyRiskProfile {
   zoning: ZoningResult;
   assessedValue: AssessedValueResult;
   schools: SchoolsResult;
+  nearbyPermits: NearbyPermitsResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';
