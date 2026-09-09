@@ -95,7 +95,7 @@ test(
 );
 
 test(
-  'findNearbyPermits: a real Vancouver point returns permits sorted by project value, within the declared cap',
+  'findNearbyPermits: a real Vancouver point returns permits sorted most-recent-first, within the declared cap',
   { timeout: TIMEOUT_MS },
   async () => {
     const result = await findNearbyPermits('Robson Street, Vancouver, British Columbia', 49.2827, -123.1207);
@@ -106,8 +106,8 @@ test(
       assert.ok(result.totalCount >= result.permits.length);
       for (let i = 1; i < result.permits.length; i++) {
         assert.ok(
-          result.permits[i - 1].projectValue >= result.permits[i].projectValue,
-          'expected permits sorted by projectValue descending',
+          result.permits[i - 1].issueDate >= result.permits[i].issueDate,
+          'expected permits sorted by issueDate descending (most recent first)',
         );
       }
     }

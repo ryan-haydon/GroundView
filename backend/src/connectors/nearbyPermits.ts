@@ -8,10 +8,12 @@ import type { NearbyPermit, NearbyPermitsResult } from '../types.js';
 // once capped and sorted (see PERMIT_CAP below).
 const RADIUS_M = 500;
 const WINDOW_YEARS = 2;
-// Sorted by projectValue, not truncated by type — a value-based cap surfaces
-// what's actually significant (new builds, big additions) without an
-// arbitrary category exclusion that could hide a real demolition or infill
-// permit sitting just under an arbitrary threshold.
+// Which 12 make the cut is decided by projectValue, not typeofwork — a
+// value-based cap surfaces what's actually significant (new builds, big
+// additions) without an arbitrary category exclusion that could hide a real
+// demolition or infill permit sitting just under an arbitrary threshold.
+// The list is then displayed most-recent-first (see sortByIssueDateDesc) —
+// selection and display order are deliberately different criteria.
 const PERMIT_CAP = 12;
 
 const SOURCE_LABEL = 'City of Vancouver Open Data Portal — "Issued Building Permits" (issued permits, not pending applications)';
@@ -24,6 +26,17 @@ export function permitCutoffDate(now: Date, windowYears: number): string {
   const cutoff = new Date(now);
   cutoff.setUTCFullYear(cutoff.getUTCFullYear() - windowYears);
   return cutoff.toISOString().slice(0, 10);
+}
+
+// Most recent first — per explicit request, the "Recent building permits"
+// list reads top-to-bottom by how new each permit is, not by how large it
+// is (that's still what decides WHICH 12 make the cut in the first place;
+// see lookupVancouver's `order_by=projectvalue desc` request). `issueDate`
+// is a plain `YYYY-MM-DD` string straight from the source, so a lexical
+// compare sorts it correctly with no Date parsing needed. Pulled out as its
+// own function so this ordering is testable without a live call.
+export function sortByIssueDateDesc(permits: NearbyPermit[]): NearbyPermit[] {
+  return [...permits].sort((a, b) => (a.issueDate < b.issueDate ? 1 : a.issueDate > b.issueDate ? -1 : 0));
 }
 
 interface RawPermitRecord {
@@ -41,10 +54,13 @@ interface RawPermitRecord {
  * queried the same way zoning.ts queries "zoning-districts-and-labels" — the
  * v2.1 explore API's `records` endpoint. `distance()` is the same real
  * geospatial predicate zoning.ts's `intersects()` sibling — confirmed live,
- * combinable with a date filter via AND. Sorted `projectvalue desc` and
- * capped server-side (`limit`), so the request itself returns exactly the
- * rows shown — no client-side re-sorting of a larger fetch. `total_count` in
- * the same response is the real, uncapped match count.
+ * combinable with a date filter via AND. Which 12 make the cut is decided
+ * server-side by `order_by=projectvalue desc` (see PERMIT_CAP) — that
+ * request also caps the row count, so no larger fetch happens client-side.
+ * Those 12 are then re-sorted by `sortByIssueDateDesc` before being
+ * returned, so the list itself reads most-recent-first — selection and
+ * display order are deliberately different criteria. `total_count` in the
+ * same response is the real, uncapped match count.
  */
 async function lookupVancouver(lat: number, lng: number, now: Date): Promise<{ permits: NearbyPermit[]; totalCount: number }> {
   const cutoff = permitCutoffDate(now, WINDOW_YEARS);
@@ -74,7 +90,7 @@ async function lookupVancouver(lat: number, lng: number, now: Date): Promise<{ p
       lng: r.geo_point_2d!.lon,
     }));
 
-  return { permits, totalCount: body.total_count };
+  return { permits: sortByIssueDateDesc(permits), totalCount: body.total_count };
 }
 
 // Same substring-exclusion reasoning as zoning.ts's MUNICIPALITIES — North

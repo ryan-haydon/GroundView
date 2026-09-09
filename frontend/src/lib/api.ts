@@ -147,8 +147,10 @@ export interface NearbyPermit {
 // backend/src/types.ts for why (checked live: Vancouver's open-data catalog
 // has no dataset of pending applications) and connectors/nearbyPermits.ts
 // for the radius/window/cap this is built from. `permits` is capped by
-// project value; `totalCount` is the real, uncapped match count. Vancouver
-// only so far — same per-municipality limitation as ZoningResult.
+// project value, then sorted most-recent-first by `issueDate` for display —
+// selection and display order are deliberately different criteria.
+// `totalCount` is the real, uncapped match count. Vancouver only so far —
+// same per-municipality limitation as ZoningResult.
 export type NearbyPermitsResult =
   | {
       available: true;

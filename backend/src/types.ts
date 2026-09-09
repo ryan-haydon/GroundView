@@ -268,8 +268,10 @@ export interface NearbyPermit {
 // in a listing conversation, even though it's retrospective, not predictive.
 // `permits` is capped to the highest-`projectValue` matches within the
 // window (see connectors/nearbyPermits.ts for the radius/window/cap
-// numbers, chosen from live volume checks) — `totalCount` is the real,
-// uncapped count, so the UI can say "12 of 91 shown," not silently hide scope.
+// numbers, chosen from live volume checks), then sorted most-recent-first by
+// `issueDate` for display — selection and display order are deliberately
+// different criteria. `totalCount` is the real, uncapped count, so the UI
+// can say "12 of 91 shown," not silently hide scope.
 // Scoped to Vancouver only for now, same reason as ZoningResult: this is a
 // per-municipality open-data source, not a province-wide one, and only
 // Vancouver's has been confirmed live so far.
