@@ -3,6 +3,9 @@ import { AddressSearch } from './components/AddressSearch';
 import { InfoTooltip } from './components/InfoTooltip';
 import { RiskMap } from './components/RiskMap';
 import {
+  CHILDCARE_COLOR,
+  type ChildcareResult,
+  fetchNearbyChildcare,
   fetchNearestFirstResponder,
   fetchPropertyRiskProfile,
   fetchWalkability,
@@ -1044,54 +1047,139 @@ function FireSmartTip({ fireHistory }: { fireHistory: FireHistoryResult }) {
 // stay as floating map buttons for every role, unchanged — only schools
 // moved, per the request. `showSchools`/`onToggleSchools` drive RiskMap's
 // externally-controlled mode (see RiskMapProps.showSchools).
+//
+// Childcare joins schools here, per a later request — same 3km radius, same
+// "click a dot for more info" interaction, but a genuinely different data
+// shape underneath: schools are free bundled data, already resolved by the
+// time this card renders, while childcare is a real, separate network call
+// (BC's live "Child Care Map Data" WFS service, confirmed live at 2-3
+// seconds per query — see ChildcareResult in lib/api.ts) that only runs the
+// first time this button is actually clicked, via App.tsx's
+// handleToggleChildcare. `childcare === null` means "not fetched yet," not
+// "fetched and empty" — those are different states, rendered differently
+// below.
 function NearbyAmenitiesCard({
   schools,
   showSchools,
   onToggleSchools,
+  childcare,
+  childcareLoading,
+  showChildcare,
+  onToggleChildcare,
 }: {
   schools: SchoolsResult;
   showSchools: boolean;
   onToggleSchools: () => void;
+  childcare: ChildcareResult | null;
+  childcareLoading: boolean;
+  showChildcare: boolean;
+  onToggleChildcare: () => void;
 }) {
   return (
     <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
       <p className="mb-2 text-xs font-medium text-neutral-500">Nearby Amenities</p>
-      {schools.available ? (
-        schools.schools.length > 0 ? (
-          <InfoTooltip
-            trigger={
-              <button
-                type="button"
-                onClick={onToggleSchools}
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
-                  showSchools
-                    ? 'text-white shadow-sm'
-                    : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
-                }`}
-                style={showSchools ? { borderColor: SCHOOLS_COLOR, backgroundColor: SCHOOLS_COLOR } : undefined}
-              >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: showSchools ? '#fff' : SCHOOLS_COLOR }}
-                />
-                {showSchools ? 'Hide' : 'Show'} nearby schools
-              </button>
-            }
-          >
-            <p className="text-neutral-600">
-              {schools.schools.length} public and independent school{schools.schools.length === 1 ? '' : 's'} within{' '}
-              {schools.radiusKm}km (straight-line), from Statistics Canada's Open Database of Educational Facilities.
-              Click a dot on the map for its name, type, and distance — not attendance-zone boundaries, and not a
-              ranking (BC has no open province-wide catchment data, and the one well-known BC school ranking is
-              copyrighted).
-            </p>
-          </InfoTooltip>
+      <div className="flex flex-col items-start gap-2">
+        {schools.available ? (
+          schools.schools.length > 0 ? (
+            <InfoTooltip
+              trigger={
+                <button
+                  type="button"
+                  onClick={onToggleSchools}
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                    showSchools
+                      ? 'text-white shadow-sm'
+                      : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                  }`}
+                  style={showSchools ? { borderColor: SCHOOLS_COLOR, backgroundColor: SCHOOLS_COLOR } : undefined}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: showSchools ? '#fff' : SCHOOLS_COLOR }}
+                  />
+                  {showSchools ? 'Hide' : 'Show'} nearby schools
+                </button>
+              }
+            >
+              <p className="text-neutral-600">
+                {schools.schools.length} public and independent school{schools.schools.length === 1 ? '' : 's'}{' '}
+                within {schools.radiusKm}km (straight-line), from Statistics Canada's Open Database of Educational
+                Facilities. Click a dot on the map for its name, type, and distance — not attendance-zone boundaries,
+                and not a ranking (BC has no open province-wide catchment data, and the one well-known BC school
+                ranking is copyrighted).
+              </p>
+            </InfoTooltip>
+          ) : (
+            <p className="text-[11px] text-neutral-400">No public or independent schools found within {schools.radiusKm}km.</p>
+          )
         ) : (
-          <p className="text-[11px] text-neutral-400">No public or independent schools found within {schools.radiusKm}km.</p>
-        )
-      ) : (
-        <p className="text-[11px] text-neutral-400">{schools.reason}</p>
-      )}
+          <p className="text-[11px] text-neutral-400">{schools.reason}</p>
+        )}
+
+        {childcareLoading ? (
+          <button
+            type="button"
+            disabled
+            className="flex items-center gap-1.5 self-start rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 shadow-sm disabled:cursor-wait disabled:opacity-60"
+          >
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: CHILDCARE_COLOR }} />
+            Loading…
+          </button>
+        ) : childcare === null ? (
+          <button
+            type="button"
+            onClick={onToggleChildcare}
+            className="flex items-center gap-1.5 self-start rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+          >
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: CHILDCARE_COLOR }} />
+            Show Nearby Childcare
+          </button>
+        ) : childcare.available ? (
+          childcare.centres.length > 0 ? (
+            <InfoTooltip
+              trigger={
+                <button
+                  type="button"
+                  onClick={onToggleChildcare}
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                    showChildcare
+                      ? 'text-white shadow-sm'
+                      : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                  }`}
+                  style={showChildcare ? { borderColor: CHILDCARE_COLOR, backgroundColor: CHILDCARE_COLOR } : undefined}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: showChildcare ? '#fff' : CHILDCARE_COLOR }}
+                  />
+                  {showChildcare ? 'Hide' : 'Show'} Nearby Childcare
+                </button>
+              }
+            >
+              <p className="text-neutral-600">
+                {childcare.centres.length} licensed child care centre{childcare.centres.length === 1 ? '' : 's'}{' '}
+                within {childcare.radiusKm}km (straight-line), from BC's Child Care Map Data — ministry-funded
+                licensed facilities only, updated daily. Click a dot on the map for its name, service type, vacancy
+                status, and contact info.
+              </p>
+            </InfoTooltip>
+          ) : (
+            <p className="text-[11px] text-neutral-400">No licensed child care found within {childcare.radiusKm}km.</p>
+          )
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onToggleChildcare}
+              className="flex items-center gap-1.5 self-start rounded-md border border-neutral-300 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 shadow-sm hover:bg-neutral-50"
+            >
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: CHILDCARE_COLOR }} />
+              Show Nearby Childcare
+            </button>
+            <span className="text-[11px] text-neutral-400">{childcare.reason}</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -1176,6 +1264,15 @@ export default function App() {
   // as RiskMap's own showSchoolsRef used to carry it forward — a toggle
   // choice staying on across searches, not snapping back to hidden.
   const [showSchools, setShowSchools] = useState(false);
+  // Childcare's own version of the same idea, but NOT carried forward across
+  // searches like showSchools is — unlike schools, childcare data isn't
+  // free/bundled, so `childcare` can hold real data fetched for a PREVIOUS
+  // address. Leaving showChildcare on across a new search would show that
+  // stale address's centres, or a stale error, against the new property. See
+  // handleSearch's reset below and handleToggleChildcare's lazy-fetch logic.
+  const [childcare, setChildcare] = useState<ChildcareResult | null>(null);
+  const [childcareLoading, setChildcareLoading] = useState(false);
+  const [showChildcare, setShowChildcare] = useState(false);
 
   async function handleSearch(address: string) {
     setLoading(true);
@@ -1183,6 +1280,8 @@ export default function App() {
     setActiveResponder(null);
     setSelectedPermit(null);
     setWalkability(null);
+    setChildcare(null);
+    setShowChildcare(false);
     try {
       const result = await fetchPropertyRiskProfile(address);
       setProfile(result);
@@ -1229,6 +1328,39 @@ export default function App() {
       });
     } finally {
       setResponderLoading(null);
+    }
+  }
+
+  // Toggling off, or toggling back on after a successful fetch, is free —
+  // just flips showChildcare. The live WFS query (confirmed at 2-3 seconds)
+  // only runs the first time this is clicked for the current address, or
+  // again after a failed fetch (childcare?.available is false, so this
+  // falls through to refetch rather than "toggling on" an error) — same
+  // "loaded once, then just toggle visibility" shape as RiskMap's own
+  // crime-overlay toggle.
+  async function handleToggleChildcare() {
+    if (!profile) return;
+    if (showChildcare) {
+      setShowChildcare(false);
+      return;
+    }
+    if (childcare?.available) {
+      setShowChildcare(true);
+      return;
+    }
+    setChildcareLoading(true);
+    try {
+      const result = await fetchNearbyChildcare(profile.geocode.lat, profile.geocode.lng);
+      setChildcare(result);
+      if (result.available) setShowChildcare(true);
+    } catch (err) {
+      setChildcare({
+        available: false,
+        reason: err instanceof Error ? err.message : 'Request failed',
+        source: '',
+      });
+    } finally {
+      setChildcareLoading(false);
     }
   }
 
@@ -1325,11 +1457,21 @@ export default function App() {
                 schools={profile.schools}
                 showSchools={showSchools}
                 onToggleSchools={() => setShowSchools((prev) => !prev)}
+                childcare={childcare}
+                childcareLoading={childcareLoading}
+                showChildcare={showChildcare}
+                onToggleChildcare={handleToggleChildcare}
               />
             </div>
 
             <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
-              <RiskMap profile={profile} responder={activeResponder} showSchools={showSchools} />
+              <RiskMap
+                profile={profile}
+                responder={activeResponder}
+                showSchools={showSchools}
+                childcare={childcare}
+                showChildcare={showChildcare}
+              />
             </div>
           </>
         ) : (

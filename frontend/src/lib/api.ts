@@ -138,6 +138,37 @@ export type SchoolsResult =
 // visibly the same colour — same reasoning as FIRST_RESPONDER_COLORS below.
 export const SCHOOLS_COLOR = '#7C3AED';
 
+// See backend/src/types.ts's ChildcareVacancyStatus for why this is a real
+// 3-state decode of the source's own VACANCY_IND, not a boolean.
+export type ChildcareVacancyStatus = 'Available' | 'None reported' | 'Unknown';
+
+export interface NearbyChildcareCentre {
+  name: string;
+  serviceType: string;
+  address: string;
+  phone: string | null;
+  website: string | null;
+  vacancyStatus: ChildcareVacancyStatus;
+  ccfriAuthorized: boolean;
+  lat: number;
+  lng: number;
+}
+
+// Real, ministry-maintained licensed child care locations near a point — see
+// backend/src/types.ts for why this is NOT part of PropertyRiskProfile
+// (checked live: the source WFS service takes 2-3 seconds per query, too
+// slow to gate every address search on) and connectors/childcare.ts for the
+// radius (same 3km as SchoolsResult, per explicit request).
+export type ChildcareResult =
+  | { available: true; centres: NearbyChildcareCentre[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
+// Distinct from SCHOOLS_COLOR and every other marker/layer colour in this
+// app (see RiskMap.tsx's comment on the permit pin colour for the full
+// list) — shared between the childcare toggle button and its map dots, same
+// reasoning as SCHOOLS_COLOR.
+export const CHILDCARE_COLOR = '#DB2777';
+
 export interface NearbyPermit {
   permitNumber: string;
   address: string;
@@ -257,6 +288,19 @@ export async function fetchNearestFirstResponder(
 // backend/src/connectors/walkability.ts).
 export async function fetchWalkability(lat: number, lng: number): Promise<WalkabilityResult> {
   const res = await fetch(`/api/walkability?lat=${lat}&lng=${lng}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+  }
+  return res.json();
+}
+
+// Fetched lazily, only on the first "Show Nearby Childcare" click — same
+// reasoning as fetchWalkability (a slow shared service, here confirmed live
+// at 2-3 seconds per query, shouldn't run on every address search whether or
+// not the user ever looks at it).
+export async function fetchNearbyChildcare(lat: number, lng: number): Promise<ChildcareResult> {
+  const res = await fetch(`/api/childcare?lat=${lat}&lng=${lng}`);
   if (!res.ok) {
     const body = await res.json().catch(() => ({}) as { error?: string });
     throw new Error(body.error ?? `Request failed with status ${res.status}`);

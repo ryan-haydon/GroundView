@@ -8,8 +8,11 @@ import {
   fetchFloodplainAt,
   FIRST_RESPONDER_COLORS,
   type AssessedValueResult,
+  CHILDCARE_COLOR,
+  type ChildcareResult,
   type FirstResponderResult,
   type FirstResponderType,
+  type NearbyChildcareCentre,
   type NearbyPermit,
   type NearbySchool,
   type PropertyRiskProfile,
@@ -85,6 +88,30 @@ function permitPopupHtml(permit: NearbyPermit): string {
   );
 }
 
+// "The most critical info" for a childcare dot's popup, per explicit
+// request — name, service type, and vacancy status first (what a parent
+// scans for comparing several dots), address and phone below, CCFRI
+// participation and a website link last since they're real but secondary.
+// `vacancyStatus` prints its real 3-state value verbatim (see
+// ChildcareVacancyStatus) — "Unknown" shown honestly, never folded into
+// "None reported" just to make the popup read as more decisive than the
+// source data actually is.
+function childcarePopupHtml(centre: NearbyChildcareCentre): string {
+  const websiteLine = centre.website
+    ? `<a href="${centre.website}" target="_blank" rel="noopener">Website</a><br/>`
+    : '';
+  return (
+    `<div style="font:12px system-ui;line-height:1.4;max-width:240px">` +
+    `<strong>${centre.name}</strong><br/>` +
+    `${centre.serviceType} · Vacancy: ${centre.vacancyStatus}<br/>` +
+    `${centre.address}<br/>` +
+    (centre.phone ? `${centre.phone}<br/>` : '') +
+    websiteLine +
+    `<span style="color:#78716c">${centre.ccfriAuthorized ? 'CCFRI-authorized (reduced fees)' : 'Not CCFRI-authorized'}</span>` +
+    `</div>`
+  );
+}
+
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
   // Only the most recently clicked "nearest ___" result, if any — see
@@ -103,6 +130,13 @@ interface RiskMapProps {
   // floating button exactly as before — this app's design brief scoped the
   // "Nearby Amenities" box to Homeowner only.
   showSchools?: boolean;
+  // Childcare has no "uncontrolled" mode at all, unlike schools — it isn't
+  // free/bundled data, so there's nothing for RiskMap to fetch on its own.
+  // App.tsx's Homeowner-only "Nearby Amenities" box owns the fetch (see
+  // handleToggleChildcare) and hands the result down here already resolved;
+  // RiskMap only ever renders whatever `childcare`/`showChildcare` say.
+  childcare?: ChildcareResult | null;
+  showChildcare?: boolean;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -179,11 +213,20 @@ const CRIME_OVERLAY_LAYERS = [
 const SCHOOLS_SOURCE = 'schools';
 const SCHOOLS_LAYER = 'schools-circle';
 
+// Same small-dots-not-Markers reasoning as SCHOOLS_LAYER above — a 3km
+// radius around a dense area can return 100+ centres (confirmed live: 133
+// near one real Vancouver test address), which would be far too many
+// individual Marker DOM elements.
+const CHILDCARE_SOURCE = 'childcare';
+const CHILDCARE_LAYER = 'childcare-circle';
+
 export function RiskMap({
   profile,
   responder,
   selectedPermit = null,
   showSchools: showSchoolsProp,
+  childcare = null,
+  showChildcare = false,
 }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -194,6 +237,7 @@ export function RiskMap({
   const crimeOverlayLoadedRef = useRef(false);
   const floodplainPopupRef = useRef<maplibregl.Popup | null>(null);
   const schoolsPopupRef = useRef<maplibregl.Popup | null>(null);
+  const childcarePopupRef = useRef<maplibregl.Popup | null>(null);
   // Mirrors showFloodplains for the map's click handler below, which is
   // registered once at map creation — a plain closure over the state value
   // would go stale after the first toggle.
@@ -315,6 +359,26 @@ export function RiskMap({
             `<span style="color:#78716c">${distanceKm} km away (straight-line)</span>` +
             `</div>`,
         )
+        .addTo(map);
+    });
+
+    // Same registered-once-by-layer-id reasoning as SCHOOLS_LAYER above —
+    // CHILDCARE_LAYER also gets removed and re-created (see the [childcare]
+    // effect below).
+    map.on('mouseenter', CHILDCARE_LAYER, () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', CHILDCARE_LAYER, () => {
+      map.getCanvas().style.cursor = '';
+    });
+    map.on('click', CHILDCARE_LAYER, (e) => {
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const centre = feature.properties as NearbyChildcareCentre;
+      childcarePopupRef.current?.remove();
+      childcarePopupRef.current = new maplibregl.Popup({ offset: 8 })
+        .setLngLat(e.lngLat)
+        .setHTML(childcarePopupHtml(centre))
         .addTo(map);
     });
 
@@ -734,6 +798,82 @@ export function RiskMap({
     permitMarkerRef.current.togglePopup();
     map.flyTo({ center: [selectedPermit.lng, selectedPermit.lat], zoom: Math.max(map.getZoom(), 16) });
   }, [selectedPermit]);
+
+  // Creates/replaces the childcare circle layer whenever new data arrives —
+  // keyed on `childcare` itself, not `profile`, since (unlike schools) this
+  // comes from a separate, later-resolving fetch App.tsx triggers only on
+  // the first toggle-on click, not as part of the initial property lookup.
+  // Also handles the reset case: App.tsx clears `childcare` back to null on
+  // every new search (see handleSearch), so this removes the previous
+  // address's layer/source entirely rather than leaving stale dots on the
+  // map pointing at the wrong property.
+  //
+  // REAL BUG, FOUND AND FIXED: this effect also runs once at RiskMap's own
+  // first mount (with `childcare` still null, before any click has
+  // happened), which lands well before the map's style has actually
+  // finished loading — MapLibre throws "Style is not done loading" from
+  // addSource/addLayer/removeLayer in that window. Confirmed live: toggling
+  // "Show Nearby Childcare" right after a fresh page load crashed the whole
+  // RiskMap component. The `isStyleLoaded()`/`once('load', ...)` guard here
+  // is the same one the SCHOOLS_LAYER effect and the floodplain layer use,
+  // and — unlike the *different* stale-'load'-listener bug documented on the
+  // responder effect below — is safe for an effect whose very first
+  // meaningful run is legitimately the map's first-ever load: `childcare`
+  // only changes again long after that (a 2-3 second fetch, or a later
+  // search), by which point isStyleLoaded() is simply true and this never
+  // re-registers 'load' at all.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const applyChildcareLayer = () => {
+      if (map.getLayer(CHILDCARE_LAYER)) map.removeLayer(CHILDCARE_LAYER);
+      if (map.getSource(CHILDCARE_SOURCE)) map.removeSource(CHILDCARE_SOURCE);
+
+      const centres = childcare?.available ? childcare.centres : [];
+      if (centres.length === 0) return;
+
+      const featureCollection = {
+        type: 'FeatureCollection',
+        features: centres.map((c) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [c.lng, c.lat] },
+          properties: c,
+        })),
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+      map.addSource(CHILDCARE_SOURCE, { type: 'geojson', data: featureCollection as any });
+      map.addLayer({
+        id: CHILDCARE_LAYER,
+        type: 'circle',
+        source: CHILDCARE_SOURCE,
+        paint: {
+          'circle-radius': 6,
+          'circle-color': CHILDCARE_COLOR,
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#ffffff',
+        },
+        layout: { visibility: showChildcare ? 'visible' : 'none' },
+      });
+    };
+
+    if (map.isStyleLoaded()) applyChildcareLayer();
+    else map.once('load', applyChildcareLayer);
+  }, [childcare]);
+
+  // Toggles the already-created layer's visibility — separate from the
+  // effect above so re-clicking the toggle after data has already loaded
+  // just flips one paint property instead of re-creating the source/layer,
+  // same split as the schools [showSchools] effect elsewhere in this file.
+  // Guarded the same way: `showChildcare` can flip (App.tsx toggles it
+  // straight to `false` on every new search) before the layer above has
+  // ever been created for a style-not-loaded-yet map, and setLayoutProperty
+  // has the same "Style is not done loading" failure mode as addLayer.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded() || !map.getLayer(CHILDCARE_LAYER)) return;
+    map.setLayoutProperty(CHILDCARE_LAYER, 'visibility', showChildcare ? 'visible' : 'none');
+  }, [showChildcare]);
 
   return (
     <div className="relative h-full w-full">

@@ -246,6 +246,45 @@ export type SchoolsResult =
   | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
   | { available: false; reason: string; source: string };
 
+// The source dataset's own VACANCY_IND is a 3-state code ('Y'/'N'/'Unknown'),
+// not a boolean — decoded here into a real label rather than collapsed to
+// true/false, which would silently misrepresent "this facility hasn't
+// reported" as "this facility has no space." See connectors/childcare.ts.
+export type ChildcareVacancyStatus = 'Available' | 'None reported' | 'Unknown';
+
+export interface NearbyChildcareCentre {
+  name: string;
+  serviceType: string;
+  address: string;
+  phone: string | null;
+  website: string | null;
+  vacancyStatus: ChildcareVacancyStatus;
+  // Whether the facility participates in BC's Child Care Fee Reduction
+  // Initiative — a real, meaningful distinction for a parent comparing
+  // options, not decoration.
+  ccfriAuthorized: boolean;
+  lat: number;
+  lng: number;
+}
+
+// Real, ministry-maintained licensed child care locations near a point —
+// same "real amenity near this property" spirit as SchoolsResult, but NOT
+// part of PropertyRiskProfile and not bundled as static data like schools
+// are. Checked live before deciding this: the BC Data Catalogue's "Child
+// Care Map Data" WFS service (same openmaps.gov.bc.ca host the flood
+// connector already uses) consistently took 2-3 SECONDS per query — far
+// slower than every connector actually in the main fan-out, flood included.
+// Fetched separately via GET /api/childcare instead, only when the
+// Homeowner view's "Show Nearby Childcare" toggle is actually clicked — same
+// reasoning already applied to walkability (Overpass) and nearest-responder
+// (OSRM): a slow shared service gets its own on-demand endpoint rather than
+// gating every property lookup on its worst-case latency. `available: false`
+// means the query itself failed, not "no child care nearby" — an empty
+// `centres` array for a rural address is itself a real, meaningful result.
+export type ChildcareResult =
+  | { available: true; centres: NearbyChildcareCentre[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface NearbyPermit {
   permitNumber: string;
   address: string;

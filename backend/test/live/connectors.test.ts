@@ -27,6 +27,7 @@ import { checkCrimeSeverity } from '../../src/connectors/crime.js';
 import { checkZoning } from '../../src/connectors/zoning.js';
 import { checkAssessedValue } from '../../src/connectors/assessedValue.js';
 import { findNearbyPermits } from '../../src/connectors/nearbyPermits.js';
+import { findNearbyChildcare } from '../../src/connectors/childcare.js';
 
 const TIMEOUT_MS = 20000;
 
@@ -109,6 +110,23 @@ test(
           result.permits[i - 1].issueDate >= result.permits[i].issueDate,
           'expected permits sorted by issueDate descending (most recent first)',
         );
+      }
+    }
+  },
+);
+
+test(
+  'findNearbyChildcare: a real Vancouver point returns real licensed child care centres nearby',
+  { timeout: TIMEOUT_MS },
+  async () => {
+    const result = await findNearbyChildcare(49.2827, -123.1207);
+    assert.equal(result.available, true);
+    if (result.available) {
+      assert.ok(result.centres.length > 0, 'expected at least one licensed child care centre near downtown Vancouver');
+      for (const centre of result.centres) {
+        assert.ok(centre.name.length > 0);
+        assert.ok(['Available', 'None reported', 'Unknown'].includes(centre.vacancyStatus));
+        assert.ok(Number.isFinite(centre.lat) && Number.isFinite(centre.lng));
       }
     }
   },
