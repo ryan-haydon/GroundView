@@ -13,6 +13,7 @@ import {
   type NearbyPermit,
   type NearbySchool,
   type PropertyRiskProfile,
+  SCHOOLS_COLOR,
 } from '../lib/api';
 import { InfoTooltip } from './InfoTooltip';
 
@@ -94,6 +95,14 @@ interface RiskMapProps {
   // for the same reason: several pins from unrelated list rows would read
   // as clutter, not as a specific answer to "show me that one on the map."
   selectedPermit?: NearbyPermit | null;
+  // When provided (Homeowner view's "Nearby Amenities" box), the schools
+  // layer's visibility is controlled by the parent — which owns the actual
+  // toggle button — instead of by this map's own floating one; see the
+  // [showSchools] effect and the JSX below for how the two modes share one
+  // code path. Agent/Underwriter don't pass this, so their map keeps its own
+  // floating button exactly as before — this app's design brief scoped the
+  // "Nearby Amenities" box to Homeowner only.
+  showSchools?: boolean;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -169,9 +178,13 @@ const CRIME_OVERLAY_LAYERS = [
 // that far more cheaply than that many individual Marker DOM elements.
 const SCHOOLS_SOURCE = 'schools';
 const SCHOOLS_LAYER = 'schools-circle';
-const SCHOOLS_COLOR = '#7C3AED';
 
-export function RiskMap({ profile, responder, selectedPermit = null }: RiskMapProps) {
+export function RiskMap({
+  profile,
+  responder,
+  selectedPermit = null,
+  showSchools: showSchoolsProp,
+}: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -195,7 +208,11 @@ export function RiskMap({ profile, responder, selectedPermit = null }: RiskMapPr
   const [showCrimeOverlay, setShowCrimeOverlay] = useState(false);
   const [crimeOverlayLoading, setCrimeOverlayLoading] = useState(false);
   const [crimeOverlayError, setCrimeOverlayError] = useState<string | null>(null);
-  const [showSchools, setShowSchools] = useState(false);
+  const [showSchoolsState, setShowSchoolsState] = useState(false);
+  // "Controlled" (Homeowner's external box) vs "uncontrolled" (this map's
+  // own floating button, everywhere else) — see RiskMapProps.showSchools.
+  const schoolsExternallyControlled = showSchoolsProp !== undefined;
+  const showSchools = schoolsExternallyControlled ? showSchoolsProp! : showSchoolsState;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -338,15 +355,26 @@ export function RiskMap({ profile, responder, selectedPermit = null }: RiskMapPr
   // Not mutually exclusive with floodplains/crime overlay, unlike those two
   // — this is a handful of small point markers, not full-map area shading,
   // so it doesn't visually compete with either overlay the way they compete
-  // with each other.
+  // with each other. Only used by this map's OWN floating button
+  // (unreachable, so never called, when schoolsExternallyControlled — see
+  // the JSX below) — actually applying the resulting value to the map layer
+  // happens in the [showSchools] effect below, the same path an external
+  // toggle from Homeowner's box goes through.
   function toggleSchools() {
-    const map = mapRef.current;
-    if (!map || !map.getLayer(SCHOOLS_LAYER)) return;
-    const next = !showSchools;
-    map.setLayoutProperty(SCHOOLS_LAYER, 'visibility', next ? 'visible' : 'none');
-    showSchoolsRef.current = next;
-    setShowSchools(next);
+    setShowSchoolsState((prev) => !prev);
   }
+
+  // Applies whichever value is currently driving showSchools — this map's
+  // own state, or the Homeowner box's prop — to the actual map layer, and
+  // keeps showSchoolsRef (read by the [profile] effect below when it
+  // recreates the layer for a new search) in sync either way.
+  useEffect(() => {
+    showSchoolsRef.current = showSchools;
+    const map = mapRef.current;
+    if (map?.getLayer(SCHOOLS_LAYER)) {
+      map.setLayoutProperty(SCHOOLS_LAYER, 'visibility', showSchools ? 'visible' : 'none');
+    }
+  }, [showSchools]);
 
   // Only one map overlay is ever shown at a time — turning one on replaces
   // whichever of the other was showing, per explicit request, rather than
@@ -763,7 +791,7 @@ export function RiskMap({ profile, responder, selectedPermit = null }: RiskMapPr
           </p>
         </InfoTooltip>
 
-        {profile?.schools.available && profile.schools.schools.length > 0 && (
+        {!schoolsExternallyControlled && profile?.schools.available && profile.schools.schools.length > 0 && (
           <InfoTooltip
             side="left"
             trigger={

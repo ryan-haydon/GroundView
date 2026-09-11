@@ -17,6 +17,8 @@ import {
   type NearbyPermit,
   type NearbyPermitsResult,
   type PropertyRiskProfile,
+  SCHOOLS_COLOR,
+  type SchoolsResult,
   type SeismicResult,
   type SeismicRiskTier,
   type WalkabilityResult,
@@ -1033,6 +1035,67 @@ function FireSmartTip({ fireHistory }: { fireHistory: FireHistoryResult }) {
   );
 }
 
+// Homeowner-only, sitting beside the Emergency Response Distance box at the
+// same height — per explicit request, the schools toggle moves out of the
+// map's own floating button stack (where it still lives for Agent/
+// Underwriter) into its own explicit box here, since a homeowner looking up
+// "what schools are nearby" is looking up a property attribute, not
+// stumbling across a map layer. Floodplains and crime overlay deliberately
+// stay as floating map buttons for every role, unchanged — only schools
+// moved, per the request. `showSchools`/`onToggleSchools` drive RiskMap's
+// externally-controlled mode (see RiskMapProps.showSchools).
+function NearbyAmenitiesCard({
+  schools,
+  showSchools,
+  onToggleSchools,
+}: {
+  schools: SchoolsResult;
+  showSchools: boolean;
+  onToggleSchools: () => void;
+}) {
+  return (
+    <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
+      <p className="mb-2 text-xs font-medium text-neutral-500">Nearby Amenities</p>
+      {schools.available ? (
+        schools.schools.length > 0 ? (
+          <InfoTooltip
+            trigger={
+              <button
+                type="button"
+                onClick={onToggleSchools}
+                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                  showSchools
+                    ? 'text-white shadow-sm'
+                    : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                }`}
+                style={showSchools ? { borderColor: SCHOOLS_COLOR, backgroundColor: SCHOOLS_COLOR } : undefined}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: showSchools ? '#fff' : SCHOOLS_COLOR }}
+                />
+                {showSchools ? 'Hide' : 'Show'} nearby schools
+              </button>
+            }
+          >
+            <p className="text-neutral-600">
+              {schools.schools.length} public and independent school{schools.schools.length === 1 ? '' : 's'} within{' '}
+              {schools.radiusKm}km (straight-line), from Statistics Canada's Open Database of Educational Facilities.
+              Click a dot on the map for its name, type, and distance — not attendance-zone boundaries, and not a
+              ranking (BC has no open province-wide catchment data, and the one well-known BC school ranking is
+              copyrighted).
+            </p>
+          </InfoTooltip>
+        ) : (
+          <p className="text-[11px] text-neutral-400">No public or independent schools found within {schools.radiusKm}km.</p>
+        )
+      ) : (
+        <p className="text-[11px] text-neutral-400">{schools.reason}</p>
+      )}
+    </div>
+  );
+}
+
 // A property's own risk badges come from BC/federal sources; these three
 // come from a different, on-demand dataset (BC First Responders, GeoBC) —
 // see FirstResponderResult in lib/api.ts for why they're fetched per click
@@ -1106,6 +1169,13 @@ export default function App() {
   // The permit most recently clicked in the sidebar list, if any — same
   // "only one at a time" pattern and same per-search reset as activeResponder.
   const [selectedPermit, setSelectedPermit] = useState<NearbyPermit | null>(null);
+  // Homeowner-only "Nearby Amenities" box's schools toggle — lifted up here
+  // (instead of living inside RiskMap, like floodplains/crime overlay still
+  // do) so the button can render in its own box beside Emergency Response
+  // Distance rather than floating over the map. Not reset per search, same
+  // as RiskMap's own showSchoolsRef used to carry it forward — a toggle
+  // choice staying on across searches, not snapping back to hidden.
+  const [showSchools, setShowSchools] = useState(false);
 
   async function handleSearch(address: string) {
     setLoading(true);
@@ -1236,23 +1306,30 @@ export default function App() {
       {profile &&
         (role === 'homeowner' ? (
           <>
-            <div className="flex-none rounded-md border border-neutral-200 bg-white px-3 py-2">
-              <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
-              <div className="flex flex-wrap gap-4">
-                {FIRST_RESPONDER_TYPES.map((type) => (
-                  <FirstResponderButton
-                    key={type}
-                    type={type}
-                    loading={responderLoading === type}
-                    result={activeResponder?.type === type ? activeResponder.result : undefined}
-                    onClick={() => handleFindResponder(type)}
-                  />
-                ))}
+            <div className="flex-none grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
+                <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
+                <div className="flex flex-wrap gap-4">
+                  {FIRST_RESPONDER_TYPES.map((type) => (
+                    <FirstResponderButton
+                      key={type}
+                      type={type}
+                      loading={responderLoading === type}
+                      result={activeResponder?.type === type ? activeResponder.result : undefined}
+                      onClick={() => handleFindResponder(type)}
+                    />
+                  ))}
+                </div>
               </div>
+              <NearbyAmenitiesCard
+                schools={profile.schools}
+                showSchools={showSchools}
+                onToggleSchools={() => setShowSchools((prev) => !prev)}
+              />
             </div>
 
             <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-neutral-200">
-              <RiskMap profile={profile} responder={activeResponder} />
+              <RiskMap profile={profile} responder={activeResponder} showSchools={showSchools} />
             </div>
           </>
         ) : (

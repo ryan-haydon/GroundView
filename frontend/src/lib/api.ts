@@ -132,6 +132,12 @@ export type SchoolsResult =
   | { available: true; schools: NearbySchool[]; radiusKm: number; source: string }
   | { available: false; reason: string; source: string };
 
+// Shared between the schools toggle button (in RiskMap.tsx for Agent/
+// Underwriter, or App.tsx's Homeowner-only "Nearby Amenities" box) and the
+// map's own circle-layer dots, so the button and "its" dots on the map are
+// visibly the same colour — same reasoning as FIRST_RESPONDER_COLORS below.
+export const SCHOOLS_COLOR = '#7C3AED';
+
 export interface NearbyPermit {
   permitNumber: string;
   address: string;
