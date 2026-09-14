@@ -285,6 +285,39 @@ export type ChildcareResult =
   | { available: true; centres: NearbyChildcareCentre[]; radiusKm: number; source: string }
   | { available: false; reason: string; source: string };
 
+export interface NearbyLiquorStore {
+  storeNumber: string;
+  name: string;
+  address: string;
+  city: string;
+  postalCode: string;
+  phone: string | null;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+}
+
+// BC Liquor Store Locations (catalogue.data.gov.bc.ca/dataset/bc-liquor-store-locations)
+// — a real, different data shape than either SchoolsResult or ChildcareResult,
+// discovered live before building this: the published dataset is a plain
+// 201-row CSV with NO coordinates or geometry at all (just STORE #, STORE
+// NAME, ADDRESS, CITY, POSTAL CODE, PHONE NUMBER), and unlike childcare,
+// there's no companion WFS/geospatial layer for it anywhere on
+// openmaps.gov.bc.ca either — checked the full WFS capabilities listing, no
+// "LIQUOR" layer exists. Bundling it usably meant geocoding all 201
+// addresses once, offline, via this app's own NRCan+Photon geocoder (see
+// backend/scripts/geocodeLiquorStores.ts) and committing the enriched result
+// as backend/data/bc-liquor-stores.csv — the same "bundle it, no live call"
+// shape as SchoolsResult, NOT the "separate on-demand endpoint" shape
+// ChildcareResult uses, because once geocoded this is free, static, local
+// data with nothing slow left to call per request. Always `available: true`
+// for the same reason schools is: pure local lookup, no external call at
+// request time, so an empty `stores` array for a rural address is a real
+// result, not a coverage gap.
+export type LiquorStoresResult =
+  | { available: true; stores: NearbyLiquorStore[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
 export interface NearbyPermit {
   permitNumber: string;
   address: string;
@@ -337,6 +370,7 @@ export interface PropertyRiskProfile {
   assessedValue: AssessedValueResult;
   schools: SchoolsResult;
   nearbyPermits: NearbyPermitsResult;
+  liquorStores: LiquorStoresResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

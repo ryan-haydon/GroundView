@@ -12,7 +12,9 @@ import {
   type ChildcareResult,
   type FirstResponderResult,
   type FirstResponderType,
+  LIQUOR_STORE_COLOR,
   type NearbyChildcareCentre,
+  type NearbyLiquorStore,
   type NearbyPermit,
   type NearbySchool,
   type PropertyRiskProfile,
@@ -112,6 +114,21 @@ function childcarePopupHtml(centre: NearbyChildcareCentre): string {
   );
 }
 
+// "Most critical info" for a liquor store dot's popup, per the same brief as
+// childcare's — name and address first, phone and store # as secondary
+// reference detail for anyone who wants to call ahead or look the exact
+// listing up.
+function liquorStorePopupHtml(store: NearbyLiquorStore): string {
+  return (
+    `<div style="font:12px system-ui;line-height:1.4;max-width:240px">` +
+    `<strong>${store.name}</strong><br/>` +
+    `${titleCaseStreet(store.address)}, ${store.city}<br/>` +
+    (store.phone ? `${store.phone}<br/>` : '') +
+    `<span style="color:#78716c">BC Liquor Store #${store.storeNumber} · ${store.distanceKm} km away (straight-line)</span>` +
+    `</div>`
+  );
+}
+
 interface RiskMapProps {
   profile: PropertyRiskProfile | null;
   // Only the most recently clicked "nearest ___" result, if any — see
@@ -137,6 +154,15 @@ interface RiskMapProps {
   // RiskMap only ever renders whatever `childcare`/`showChildcare` say.
   childcare?: ChildcareResult | null;
   showChildcare?: boolean;
+  // Liquor stores are back to schools' shape, not childcare's — bundled,
+  // free data that arrives as part of `profile.liquorStores` (see
+  // LiquorStoresResult in types.ts for why: once geocoded, there's nothing
+  // slow left to fetch). So unlike childcare there's no separate data prop
+  // here at all, just the same visibility-only toggle showSchools uses —
+  // read directly from `profile` in the [profile] effect below. Homeowner-
+  // only per explicit request, same as childcare: no internal/uncontrolled
+  // floating-button mode exists for this one at all.
+  showLiquorStores?: boolean;
 }
 
 // A free, keyless raster basemap — enough to prove the connector pattern.
@@ -220,6 +246,12 @@ const SCHOOLS_LAYER = 'schools-circle';
 const CHILDCARE_SOURCE = 'childcare';
 const CHILDCARE_LAYER = 'childcare-circle';
 
+// Bundled data like SCHOOLS_LAYER (read from `profile.liquorStores`, created
+// in the same [profile] effect), so this doesn't need its own arrival-driven
+// effect the way CHILDCARE_LAYER does.
+const LIQUOR_STORES_SOURCE = 'liquor-stores';
+const LIQUOR_STORES_LAYER = 'liquor-stores-circle';
+
 export function RiskMap({
   profile,
   responder,
@@ -227,6 +259,7 @@ export function RiskMap({
   showSchools: showSchoolsProp,
   childcare = null,
   showChildcare = false,
+  showLiquorStores = false,
 }: RiskMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -238,6 +271,7 @@ export function RiskMap({
   const floodplainPopupRef = useRef<maplibregl.Popup | null>(null);
   const schoolsPopupRef = useRef<maplibregl.Popup | null>(null);
   const childcarePopupRef = useRef<maplibregl.Popup | null>(null);
+  const liquorStoresPopupRef = useRef<maplibregl.Popup | null>(null);
   // Mirrors showFloodplains for the map's click handler below, which is
   // registered once at map creation — a plain closure over the state value
   // would go stale after the first toggle.
@@ -248,6 +282,12 @@ export function RiskMap({
   // across searches — a fresh layer is added already showing/hidden to
   // match, rather than resetting to hidden on every search.
   const showSchoolsRef = useRef(false);
+  // Same as showSchoolsRef, for the same reason (LIQUOR_STORES_LAYER is
+  // recreated inside the same [profile] effect) — reads the latest
+  // `showLiquorStores` prop without needing it in that effect's dependency
+  // array, which would otherwise tear down and rebuild every layer on every
+  // toggle click instead of just flipping visibility.
+  const showLiquorStoresRef = useRef(false);
   const [showFloodplains, setShowFloodplains] = useState(false);
   const [showCrimeOverlay, setShowCrimeOverlay] = useState(false);
   const [crimeOverlayLoading, setCrimeOverlayLoading] = useState(false);
@@ -382,6 +422,26 @@ export function RiskMap({
         .addTo(map);
     });
 
+    // Same registered-once-by-layer-id reasoning as SCHOOLS_LAYER above —
+    // LIQUOR_STORES_LAYER is recreated inside the [profile] effect just like
+    // SCHOOLS_LAYER, not arrival-driven like CHILDCARE_LAYER.
+    map.on('mouseenter', LIQUOR_STORES_LAYER, () => {
+      map.getCanvas().style.cursor = 'pointer';
+    });
+    map.on('mouseleave', LIQUOR_STORES_LAYER, () => {
+      map.getCanvas().style.cursor = '';
+    });
+    map.on('click', LIQUOR_STORES_LAYER, (e) => {
+      const feature = e.features?.[0];
+      if (!feature) return;
+      const store = feature.properties as NearbyLiquorStore;
+      liquorStoresPopupRef.current?.remove();
+      liquorStoresPopupRef.current = new maplibregl.Popup({ offset: 8 })
+        .setLngLat(e.lngLat)
+        .setHTML(liquorStorePopupHtml(store))
+        .addTo(map);
+    });
+
     // REAL BUG, FOUND AND FIXED: MapLibre sizes its internal canvas once at
     // creation and only re-measures on the window's own resize event — it
     // has no way to know the *container* div changed size for some other
@@ -439,6 +499,19 @@ export function RiskMap({
       map.setLayoutProperty(SCHOOLS_LAYER, 'visibility', showSchools ? 'visible' : 'none');
     }
   }, [showSchools]);
+
+  // Same as the showSchools effect above, for LIQUOR_STORES_LAYER — the
+  // `getLayer` check is what makes this safe pre-style-load, not an
+  // isStyleLoaded() call: it's only ever truthy once the [profile] effect
+  // has already successfully created the layer, which itself only happens
+  // once the style is loaded (see that effect's own guard).
+  useEffect(() => {
+    showLiquorStoresRef.current = showLiquorStores;
+    const map = mapRef.current;
+    if (map?.getLayer(LIQUOR_STORES_LAYER)) {
+      map.setLayoutProperty(LIQUOR_STORES_LAYER, 'visibility', showLiquorStores ? 'visible' : 'none');
+    }
+  }, [showLiquorStores]);
 
   // Only one map overlay is ever shown at a time — turning one on replaces
   // whichever of the other was showing, per explicit request, rather than
@@ -687,6 +760,34 @@ export function RiskMap({
         },
         // Carries the toggle forward across searches — see showSchoolsRef.
         layout: { visibility: showSchoolsRef.current ? 'visible' : 'none' },
+      });
+
+      if (map.getLayer(LIQUOR_STORES_LAYER)) map.removeLayer(LIQUOR_STORES_LAYER);
+      if (map.getSource(LIQUOR_STORES_SOURCE)) map.removeSource(LIQUOR_STORES_SOURCE);
+
+      const liquorStores = profile.liquorStores.available ? profile.liquorStores.stores : [];
+      const liquorStoresFeatureCollection = {
+        type: 'FeatureCollection',
+        features: liquorStores.map((s) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
+          properties: s,
+        })),
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- avoids depending on @types/geojson for one field
+      map.addSource(LIQUOR_STORES_SOURCE, { type: 'geojson', data: liquorStoresFeatureCollection as any });
+      map.addLayer({
+        id: LIQUOR_STORES_LAYER,
+        type: 'circle',
+        source: LIQUOR_STORES_SOURCE,
+        paint: {
+          'circle-radius': 6,
+          'circle-color': LIQUOR_STORE_COLOR,
+          'circle-stroke-width': 1.5,
+          'circle-stroke-color': '#ffffff',
+        },
+        // Carries the toggle forward across searches — see showLiquorStoresRef.
+        layout: { visibility: showLiquorStoresRef.current ? 'visible' : 'none' },
       });
     };
 

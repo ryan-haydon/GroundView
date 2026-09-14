@@ -169,6 +169,34 @@ export type ChildcareResult =
 // reasoning as SCHOOLS_COLOR.
 export const CHILDCARE_COLOR = '#DB2777';
 
+export interface NearbyLiquorStore {
+  storeNumber: string;
+  name: string;
+  address: string;
+  city: string;
+  postalCode: string;
+  phone: string | null;
+  lat: number;
+  lng: number;
+  distanceKm: number;
+}
+
+// BC Liquor Store Locations — see backend/src/types.ts for why this is
+// bundled/free data (SchoolsResult's shape), NOT a separate on-demand
+// endpoint (ChildcareResult's shape): the published dataset has no
+// coordinates at all and no companion live geospatial layer either, so all
+// 201 addresses were geocoded once, offline, and committed as
+// backend/data/bc-liquor-stores.csv. Part of PropertyRiskProfile like
+// schools; the Homeowner "Nearby Amenities" toggle only controls whether
+// it's drawn on the map, same as showSchools.
+export type LiquorStoresResult =
+  | { available: true; stores: NearbyLiquorStore[]; radiusKm: number; source: string }
+  | { available: false; reason: string; source: string };
+
+// Distinct from every other marker/layer colour in this app — see
+// CHILDCARE_COLOR above for the full list this avoids.
+export const LIQUOR_STORE_COLOR = '#4F46E5';
+
 export interface NearbyPermit {
   permitNumber: string;
   address: string;
@@ -211,6 +239,7 @@ export interface PropertyRiskProfile {
   assessedValue: AssessedValueResult;
   schools: SchoolsResult;
   nearbyPermits: NearbyPermitsResult;
+  liquorStores: LiquorStoresResult;
 }
 
 export type FirstResponderType = 'POLICE' | 'FIRE' | 'AMBULANCE';

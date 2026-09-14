@@ -10,6 +10,7 @@ import {
   fetchPropertyRiskProfile,
   fetchWalkability,
   FIRST_RESPONDER_COLORS,
+  LIQUOR_STORE_COLOR,
   type AssessedValueResult,
   type CrimeResult,
   type FireHistoryResult,
@@ -17,6 +18,7 @@ import {
   type FirstResponderResult,
   type FirstResponderType,
   type FloodResult,
+  type LiquorStoresResult,
   type NearbyPermit,
   type NearbyPermitsResult,
   type PropertyRiskProfile,
@@ -1058,6 +1060,17 @@ function FireSmartTip({ fireHistory }: { fireHistory: FireHistoryResult }) {
 // handleToggleChildcare. `childcare === null` means "not fetched yet," not
 // "fetched and empty" — those are different states, rendered differently
 // below.
+//
+// Liquor stores joins the two above, per a third request — back to schools'
+// bundled shape, not childcare's, even though "same as we did for Childcare"
+// was the ask: the published BC Liquor Store Locations dataset ships with NO
+// coordinates at all and has no companion live geospatial layer either
+// (checked live), so the 201 addresses were geocoded once, offline (see
+// backend/scripts/geocodeLiquorStores.ts), and bundled as
+// backend/data/bc-liquor-stores.csv — once geocoded there's nothing slow
+// left to call per request, so this behaves exactly like schools
+// (`liquorStores` always resolved, `showLiquorStores` just a visibility
+// toggle), not like childcare.
 function NearbyAmenitiesCard({
   schools,
   showSchools,
@@ -1066,6 +1079,9 @@ function NearbyAmenitiesCard({
   childcareLoading,
   showChildcare,
   onToggleChildcare,
+  liquorStores,
+  showLiquorStores,
+  onToggleLiquorStores,
 }: {
   schools: SchoolsResult;
   showSchools: boolean;
@@ -1074,6 +1090,9 @@ function NearbyAmenitiesCard({
   childcareLoading: boolean;
   showChildcare: boolean;
   onToggleChildcare: () => void;
+  liquorStores: LiquorStoresResult;
+  showLiquorStores: boolean;
+  onToggleLiquorStores: () => void;
 }) {
   return (
     <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
@@ -1179,6 +1198,45 @@ function NearbyAmenitiesCard({
             <span className="text-[11px] text-neutral-400">{childcare.reason}</span>
           </div>
         )}
+
+        {liquorStores.available ? (
+          liquorStores.stores.length > 0 ? (
+            <InfoTooltip
+              trigger={
+                <button
+                  type="button"
+                  onClick={onToggleLiquorStores}
+                  className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm ${
+                    showLiquorStores
+                      ? 'text-white shadow-sm'
+                      : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
+                  }`}
+                  style={
+                    showLiquorStores
+                      ? { borderColor: LIQUOR_STORE_COLOR, backgroundColor: LIQUOR_STORE_COLOR }
+                      : undefined
+                  }
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: showLiquorStores ? '#fff' : LIQUOR_STORE_COLOR }}
+                  />
+                  {showLiquorStores ? 'Hide' : 'Show'} Nearby Liquor Stores
+                </button>
+              }
+            >
+              <p className="text-neutral-600">
+                {liquorStores.stores.length} BC Liquor Store{liquorStores.stores.length === 1 ? '' : 's'} within{' '}
+                {liquorStores.radiusKm}km (straight-line), from BC's own store list. Click a dot on the map for its
+                name, address, and phone number.
+              </p>
+            </InfoTooltip>
+          ) : (
+            <p className="text-[11px] text-neutral-400">No BC Liquor Stores found within {liquorStores.radiusKm}km.</p>
+          )
+        ) : (
+          <p className="text-[11px] text-neutral-400">{liquorStores.reason}</p>
+        )}
       </div>
     </div>
   );
@@ -1264,6 +1322,11 @@ export default function App() {
   // as RiskMap's own showSchoolsRef used to carry it forward — a toggle
   // choice staying on across searches, not snapping back to hidden.
   const [showSchools, setShowSchools] = useState(false);
+  // Liquor stores is bundled data like schools (see LiquorStoresResult in
+  // lib/api.ts), not a lazy fetch like childcare — `profile.liquorStores` is
+  // always already resolved by the time this toggle exists, so same as
+  // showSchools, this is a pure visibility toggle, not reset per search.
+  const [showLiquorStores, setShowLiquorStores] = useState(false);
   // Childcare's own version of the same idea, but NOT carried forward across
   // searches like showSchools is — unlike schools, childcare data isn't
   // free/bundled, so `childcare` can hold real data fetched for a PREVIOUS
@@ -1461,6 +1524,9 @@ export default function App() {
                 childcareLoading={childcareLoading}
                 showChildcare={showChildcare}
                 onToggleChildcare={handleToggleChildcare}
+                liquorStores={profile.liquorStores}
+                showLiquorStores={showLiquorStores}
+                onToggleLiquorStores={() => setShowLiquorStores((prev) => !prev)}
               />
             </div>
 
@@ -1471,6 +1537,7 @@ export default function App() {
                 showSchools={showSchools}
                 childcare={childcare}
                 showChildcare={showChildcare}
+                showLiquorStores={showLiquorStores}
               />
             </div>
           </>

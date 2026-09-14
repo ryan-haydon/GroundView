@@ -8,6 +8,7 @@ import { checkZoning } from '../connectors/zoning.js';
 import { checkAssessedValue } from '../connectors/assessedValue.js';
 import { findNearbySchools } from '../connectors/schools.js';
 import { findNearbyPermits } from '../connectors/nearbyPermits.js';
+import { findNearbyLiquorStores } from '../connectors/liquorStores.js';
 import type { PropertyRiskProfile } from '../types.js';
 
 export const propertyRouter = Router();
@@ -33,9 +34,10 @@ propertyRouter.get('/property', async (req, res) => {
       checkAssessedValue(geocode.query, geocode.matchedName),
       findNearbyPermits(geocode.matchedName, geocode.lat, geocode.lng),
     ]);
-    // Pure local lookup against bundled data, no network call — doesn't
+    // Pure local lookups against bundled data, no network call — don't
     // need a spot in the Promise.all above.
     const schools = findNearbySchools(geocode.lat, geocode.lng);
+    const liquorStores = findNearbyLiquorStores(geocode.lat, geocode.lng);
 
     const profile: PropertyRiskProfile = {
       address,
@@ -48,6 +50,7 @@ propertyRouter.get('/property', async (req, res) => {
       assessedValue,
       schools,
       nearbyPermits,
+      liquorStores,
     };
     res.json(profile);
   } catch (err) {
