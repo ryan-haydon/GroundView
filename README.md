@@ -6,7 +6,7 @@ Address in, real BC/federal data connectors, a map that shows what's actually kn
   <a href="docs/demo/groundview-demo.webm"><img src="docs/demo/groundview-demo.gif" alt="Animated walkthrough of GroundView: Homeowner, Agent and Underwriter views" width="860"></a>
 </p>
 
-**▶ [Watch the 90-second walkthrough](docs/demo/groundview-demo.webm)** · [Run it locally](#running-it) · [Where every number comes from](#data-sources-verified-live-not-guessed)
+**▶ [Watch the 3-minute walkthrough](docs/demo/groundview-demo.webm)** · [Run it locally](#running-it) · [Where every number comes from](#data-sources-verified-live-not-guessed)
 
 ```bash
 npm run install:all && npm run dev     # then open http://localhost:5173 and click an example address
