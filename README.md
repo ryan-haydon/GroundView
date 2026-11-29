@@ -2,6 +2,42 @@
 
 Address in, real BC/federal data connectors, a map that shows what's actually known — and says N/A, honestly, for what isn't.
 
+<p align="center">
+  <a href="docs/demo/groundview-demo.webm"><img src="docs/demo/groundview-demo.gif" alt="Animated walkthrough of GroundView: Homeowner, Agent and Underwriter views" width="860"></a>
+</p>
+
+**▶ [Watch the 90-second walkthrough](docs/demo/groundview-demo.webm)** · [Run it locally](#running-it) · [Where every number comes from](#data-sources-verified-live-not-guessed)
+
+```bash
+npm run install:all && npm run dev     # then open http://localhost:5173 and click an example address
+```
+
+## What it looks like
+
+One address, three audiences — the same live data, framed differently for each. Every number comes from a real government or open-data source, and anything that couldn't be established says so instead of guessing.
+
+**Pick a role.** Underwriter, Real Estate Agent, or Homeowner (Municipal Planner is designed but deliberately deferred).
+
+<p align="center"><img src="docs/screenshots/01-role-picker.jpg" alt="Role picker" width="520"></p>
+
+**Homeowner** — plain-language risk badges, the nearest police/fire/ambulance with a real driving route, and toggleable amenity layers within 3 km: schools, licensed childcare, and BC liquor stores. Here, fire hall route plus all three layers on.
+
+![Homeowner view: risk badges, nearest fire hall route, and school, childcare and liquor-store layers](docs/screenshots/02-homeowner-amenities.jpg)
+
+**Click any dot for the details that matter** — for childcare that's vacancy status, fee-reduction (CCFRI) participation and phone; liquor stores show name, address, phone and distance.
+
+<p align="center"><img src="docs/screenshots/05-popup-closeup.jpg" alt="Childcare popup with vacancy, address, phone and CCFRI status" width="640"></p>
+
+**Agent** — disclosure watch, zoning, and recent building permits (newest first). Click a permit to plot it on the map. Note the honest "Comparable Sales" placeholder further down the sidebar: no licensed MLS® feed, so it says so rather than inventing comps.
+
+![Agent view: a recent building permit plotted on the map with its popup](docs/screenshots/03-agent-permits.jpg)
+
+**Underwriter** — full hazard detail in one card (flood, wildfire, seismic, crime with the numbers behind each tier), plus assessment and zoning. This address is inside a mapped floodplain; the overlay and its click-through popup come straight from BC's floodplain dataset.
+
+![Underwriter view: Kamloops address inside a mapped floodplain with Elevated wildfire history](docs/screenshots/04-underwriter-hazards.jpg)
+
+The demo addresses are real and were picked by scoring candidates against the live API: **3555 West 18th Avenue, Vancouver** returns data from nearly every connector (assessed value, ~80 nearby permits, schools, childcare, liquor stores), and **540 Victoria Street, Kamloops** exercises the hazard side (floodplain + wildfire history). Both are one-click examples in the search box.
+
 This is milestone 1 of the MVP: prove the hardest part (real government connectors, with correct handling of missing and unreliable data) works end to end — now with the two v1 role screens from the design brief (Real Estate Agent and Homeowner/Buyer) actually wired up on top of it, not just a single generic results view.
 
 ## What's here
@@ -43,7 +79,7 @@ All connectors are **free and keyless** — no API keys, no `.env` file needed f
 | Crime overlay | Same StatCan services as the Crime badge, fetched for all 7 CMAs at once with geometry instead of one at a time via point-in-polygon, plus StatCan's provincial boundary layer (`MapServer/0`) for the rest of BC | Server-side geometry generalization (Esri's `maxAllowableOffset`) shrinks the 7-CMA response from ~1.4MB to ~57KB — a province-scale visual doesn't need survey-precision boundaries. See below for two real bugs found batching the StatCan calls for all 7 at once, and why BC's own boundary needed a different fix. |
 | Zoning | 6 separate municipal GIS services — see below | Each city runs its own zoning bylaw and its own GIS system; there's no single provincial zoning source. Which one to query is decided from the geocoder's own city name, not attempted against all 6. |
 | Nearby building permits | `opendata.vancouver.ca` (dataset "Issued Building Permits") | Vancouver only so far. **Issued** permits, not pending/rezoning applications — see below for why. Top 12 by project value within 500m, last 2 years; the real uncapped count is always shown alongside. |
-| Walkability | `overpass.kumi.systems` / `overpass-api.de` (Overpass, OpenStreetMap) | Computed from two real OSM signals within 400m of the point — real street-to-street intersection density and nearby-amenity count — blended into our own 0-100 index. See below for why it's a separate endpoint, not part of `/api/property`. |
+| Walkability | `overpass.kumi.systems` / `overpass-api.de` / `overpass.openstreetmap.fr` (Overpass mirrors, raced in parallel — OpenStreetMap) | Computed from two real OSM signals within 400m of the point — real street-to-street intersection density and nearby-amenity count — blended into our own 0-100 index. See below for why it's a separate endpoint, not part of `/api/property`. |
 | Assessed value | `opendata.vancouver.ca` (dataset "Property tax report"), `services.arcgis.com/EHSKalEvBxdO9ljW` (City of Victoria's ArcGIS-hosted "Property Assessment Report 2026"), and `services5.arcgis.com/YRpe0VKTJytZSSIB` (City of Surrey's ArcGIS-hosted "Property Detail List") | The first municipal-level datasets in this app, scoped to Vancouver, Victoria, and Surrey only, and only single-family/non-strata properties in each. See below for why a street address can't safely resolve to a value for a strata (condo) address, and for real per-city data-quality quirks found and worked around in each. Shown as a popup on the property marker, not a badge. |
 | Nearby schools | Statistics Canada's Open Database of Educational Facilities (ODEF v2.1), bundled as `backend/data/bc-schools.csv` | Real public and independent K-12 schools plotted within 3km of the point, straight-line. Deliberately not attendance-zone boundaries and not a ranking — both were investigated and dropped; see below for why. |
 | Nearby childcare | `openmaps.gov.bc.ca` (dataset "Child Care Map Data", layer `WHSE_IMAGERY_AND_BASE_MAPS.GSR_CHILD_CARE_PROVIDERS_SVW`) | Real, ministry-funded licensed child care centres within 3km (same radius as schools), Homeowner view only. Fetched live, on demand — see below for why this is a separate endpoint, not bundled like schools. |
@@ -78,7 +114,7 @@ Zone codes are shown exactly as each city's own system returns them — never ma
 
 **A real overcounting bug found and fixed calibrating the intersection count:** a naive "any node shared by 2+ OSM ways" heuristic counted 881 "intersections" in a 400m radius of downtown Vancouver — implausible on its face. The cause: footways, paths, steps, and cycleways share nodes with roads and with each other constantly without being real street crossings, and OSM already splits ways into many short segments that aren't intersections either. Fixed by restricting the way filter to genuinely drivable `highway` types only, which brought the same query down to 70 — a plausible, checkable number. See the comment block in `backend/src/connectors/walkability.ts`.
 
-**Why walkability is a separate on-demand endpoint (`GET /api/walkability`), not part of `/api/property`'s fan-out:** it was tried the other way first. Adding it to the property route's `Promise.all` made every single address lookup take up to ~30 seconds, with occasional outright 504s — Overpass's public mirrors (`overpass.kumi.systems`, falling back to `overpass-api.de`) are meaningfully slower and less reliable than every other source in this app, which is otherwise a ~2 second lookup. Caught by testing the change live before shipping it, not by inspection. Fixed by pulling it into its own endpoint that the frontend fetches asynchronously right after the main property panel has already rendered — the Walkability card shows "Checking…" and fills in once Overpass actually answers, so a slow or flaky Overpass response never blocks or fails the rest of the page. Same pattern this app already uses for nearest-first-responder (OSRM), the crime overlay, and floodplain-at-a-point (BC WFS) — all separate endpoints for the same reason: a shared, flaky public service shouldn't gate a fast, reliable one.
+**Why walkability is a separate on-demand endpoint (`GET /api/walkability`), not part of `/api/property`'s fan-out:** it was tried the other way first. Adding it to the property route's `Promise.all` made every single address lookup take up to ~30 seconds, with occasional outright 504s — Overpass's public mirrors (`overpass.kumi.systems`, `overpass-api.de`, and `overpass.openstreetmap.fr` — the third added after the first two were found down at the same time, which made every walkability lookup fail until it was fixed) are meaningfully slower and less reliable than every other source in this app, which is otherwise a ~2 second lookup. Caught by testing the change live before shipping it, not by inspection. Fixed by pulling it into its own endpoint that the frontend fetches asynchronously right after the main property panel has already rendered — the Walkability card shows "Checking…" and fills in once Overpass actually answers, so a slow or flaky Overpass response never blocks or fails the rest of the page. Same pattern this app already uses for nearest-first-responder (OSRM), the crime overlay, and floodplain-at-a-point (BC WFS) — all separate endpoints for the same reason: a shared, flaky public service shouldn't gate a fast, reliable one.
 
 **Assessed value is the first municipal-level connector in this app, deliberately scoped to single-family properties only in the municipalities it covers (currently Vancouver, Victoria, and Surrey) — a real ambiguity was found live before shipping it, not guessed around.** Vancouver's "Property tax report" open dataset carries BC Assessment's `current_land_value` and `current_improvement_value` per property per year, which sounds like exactly what's needed — until checking how a strata (condo) building's units are actually stored: **1200 Alberni St alone has 152 separately-assessed strata units in this dataset**, each a different folio with a different value, and a plain street address has no way to say which one a user means. Showing any one of them as "the" property's assessed value would be a specific wrong guess, not a vague one — worse than the honest gap this app uses everywhere else (flood's studied-areas-only design, zoning's real-codes-only stance). So Vancouver's connector only ever returns a value for `legal_type != 'STRATA'` records, and only when exactly one folio matches at the most recent year on file — more than one match (a subdivided or multi-parcel address) is treated the same as zero. Strata addresses, and everywhere outside a covered municipality, get an honest `available: false` with a specific reason instead.
 
@@ -135,23 +171,23 @@ Zone codes are shown exactly as each city's own system returns them — never ma
 
 Requires Node 18+ (for native `fetch`).
 
-```bash
-# Terminal 1
-cd backend
-npm install
-npm run dev        # http://localhost:4000
+From the repo root, in one terminal:
 
-# Terminal 2
-cd frontend
-npm install
-npm run dev         # http://localhost:5173
+```bash
+npm run install:all    # once: installs backend + frontend dependencies
+npm run dev            # API on http://localhost:4000, app on http://localhost:5173
 ```
 
-Open the frontend URL, the address field is pre-filled with the design brief's running example (`212 Sumac Ridge Lane, Coquitlam, BC`) — hit "Look Up."
+Or run the two halves yourself in separate terminals (`cd backend && npm install && npm run dev`, then `cd frontend && npm install && npm run dev`). No API keys or accounts are needed — every data source is free and keyless.
+
+Open http://localhost:5173, pick a role, and click one of the **example-address chips** under the search box (or type any BC address — the box autocompletes). The Homeowner view's amenity toggles, the Agent view's permit list and the Underwriter view's floodplain overlay are all clickable; try them on both examples.
+
+Two things worth knowing if something looks empty. First, several upstream services are shared public ones (OpenStreetMap tiles, Photon, the Overpass mirrors behind walkability, OSRM routing) — fine for a demo, occasionally slow or briefly down; the app degrades to an honest "N/A" with the reason rather than failing the page. Second, some layers are intentionally Vancouver-only (building permits, assessed value also covers Victoria and Surrey) because those are per-municipality open datasets — see the data-sources table for exactly what covers where.
 
 ## Testing
 
 ```bash
+npm test                          # from the repo root — same as the line below
 cd backend
 npm test          # unit tests — fast, no network, safe to run constantly
 npm run test:live # opt-in live smoke tests — hits real external APIs, run manually

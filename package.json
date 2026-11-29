@@ -1,0 +1,12 @@
+{
+  "name": "groundview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Real BC property-risk data for agents, homeowners and underwriters",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev": "node scripts/dev.mjs",
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build"
+  }
+}
