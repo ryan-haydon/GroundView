@@ -39,6 +39,39 @@ export function decodeVacancyStatus(raw: string | null): ChildcareVacancyStatus 
   return 'Unknown';
 }
 
+// The source stores phone numbers as bare digits ("7782370035") — shown
+// as-is in a popup that reads like a database dump. Only reformats the
+// unambiguous case (exactly 10 digits, optionally with a leading 1); anything
+// else is returned untouched rather than guessed at.
+export function formatPhone(raw: string | null): string | null {
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
+  if (ten.length !== 10) return raw.trim();
+  return `${ten.slice(0, 3)}-${ten.slice(3, 6)}-${ten.slice(6)}`;
+}
+
+// The source's full-address field is ALL CAPS with an unspaced postal code
+// ("3236 13TH AVE W, VANCOUVER, V6K2V5"). Word-cases it for display and
+// re-spaces a Canadian postal code; changes presentation only, never which
+// address it is.
+export function tidyAddress(raw: string | null): string {
+  if (!raw) return '';
+  return raw
+    .split(',')
+    .map((part) => part.trim())
+    .map((part) => {
+      const postal = part.match(/^([A-Za-z]\d[A-Za-z])\s?(\d[A-Za-z]\d)$/);
+      if (postal) return `${postal[1]} ${postal[2]}`.toUpperCase();
+      return part
+        .toLowerCase()
+        .split(' ')
+        .map((w) => (w.length > 0 ? w[0].toUpperCase() + w.slice(1) : w))
+        .join(' ');
+    })
+    .join(', ');
+}
+
 /**
  * Real, ministry-maintained licensed child care locations within RADIUS_KM
  * of a point — BC Data Catalogue's "Child Care Map Data"
@@ -86,8 +119,8 @@ export async function findNearbyChildcare(lat: number, lng: number): Promise<Chi
     .map((f) => ({
       name: f.properties.OCCUPANT_NAME,
       serviceType: f.properties.SERVICE_TYPE_DESC ?? 'Licensed child care',
-      address: f.properties.DESC_FULL_ADDRESS ?? '',
-      phone: f.properties.CONTACT_PHONE,
+      address: tidyAddress(f.properties.DESC_FULL_ADDRESS),
+      phone: formatPhone(f.properties.CONTACT_PHONE),
       website: f.properties.WEBSITE_URL,
       vacancyStatus: decodeVacancyStatus(f.properties.VACANCY_IND),
       ccfriAuthorized: f.properties.IS_CCFRI_AUTH_IND === 'Y',

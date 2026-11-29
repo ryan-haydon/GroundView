@@ -5,7 +5,20 @@ import type { WalkabilityResult } from '../types.js';
 // confirmed live both need a descriptive User-Agent (same silent-bot-filter
 // pattern as Photon's edge — see autocomplete.ts) and both fail under load
 // with either a hang (no response) or a 429/504.
-const OVERPASS_MIRRORS = ['https://overpass.kumi.systems/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+//
+// A third mirror (overpass.openstreetmap.fr) was added after both of the
+// original two were found down AT THE SAME TIME (kumi.systems hanging with no
+// response, overpass-api.de returning 502) — every walkability lookup failed
+// for as long as that lasted. Probed other public mirrors live that day:
+// openstreetmap.fr answered the same query in under a second; others were
+// slow (maps.mail.ru ~7s, z.overpass-api.de ~25s) or also hung. All mirrors
+// are raced in parallel (see queryOverpass), so a healthy one wins whenever
+// any of them is up.
+const OVERPASS_MIRRORS = [
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.openstreetmap.fr/api/interpreter',
+];
 const OVERPASS_TIMEOUT_MS = 15000;
 
 const SOURCE_LABEL = 'Computed from OpenStreetMap (via Overpass) — our own index, not the Walk Score product';

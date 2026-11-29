@@ -194,8 +194,12 @@ export type LiquorStoresResult =
   | { available: false; reason: string; source: string };
 
 // Distinct from every other marker/layer colour in this app — see
-// CHILDCARE_COLOR above for the full list this avoids.
-export const LIQUOR_STORE_COLOR = '#4F46E5';
+// CHILDCARE_COLOR above for the full list this avoids. Originally indigo
+// (#4F46E5), which was changed after a full-resolution screenshot showed it
+// was nearly indistinguishable from the schools' purple (#7C3AED) when both
+// layers were on at once; the other amenity layers are cool hues, so a warm
+// one separates cleanly.
+export const LIQUOR_STORE_COLOR = '#EA580C';
 
 export interface NearbyPermit {
   permitNumber: string;

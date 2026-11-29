@@ -693,6 +693,24 @@ function ComparableSalesCard() {
   );
 }
 
+// How precisely the map pin was placed, in plain language — the raw
+// geocoder source string ("Photon (fallback — NRCan Geolocator had no
+// confident match…)") is accurate but reads like an error to a non-engineer.
+// NRCan's street-level matches (category "Street", an interpolated centroid)
+// genuinely are only approximate — the pin sits on the street, not the lot —
+// which is worth saying, since every hazard lookup is run at that point.
+function locationPrecisionNote(geocode: PropertyRiskProfile['geocode']): string | null {
+  if (!geocode.source.startsWith('NRCan')) {
+    return geocode.category === 'House'
+      ? 'Pin placed at the house (address matched via Photon / OpenStreetMap).'
+      : 'Address matched via Photon / OpenStreetMap — pin may be approximate.';
+  }
+  if (geocode.category === 'Street') {
+    return 'Approximate pin — matched to the street, not the exact lot (NRCan Geolocator).';
+  }
+  return null;
+}
+
 // "833 W PENDER STREET, Vancouver, BC V6C 1K7" -> "833 W Pender Street" —
 // the source data's street segment is upper-case; this is a display-only
 // cosmetic fix (word-casing), never a reinterpretation of what the address
@@ -1101,6 +1119,7 @@ function NearbyAmenitiesCard({
         {schools.available ? (
           schools.schools.length > 0 ? (
             <InfoTooltip
+              side="right"
               trigger={
                 <button
                   type="button"
@@ -1156,6 +1175,7 @@ function NearbyAmenitiesCard({
         ) : childcare.available ? (
           childcare.centres.length > 0 ? (
             <InfoTooltip
+              side="right"
               trigger={
                 <button
                   type="button"
@@ -1202,6 +1222,7 @@ function NearbyAmenitiesCard({
         {liquorStores.available ? (
           liquorStores.stores.length > 0 ? (
             <InfoTooltip
+              side="right"
               trigger={
                 <button
                   type="button"
@@ -1270,7 +1291,7 @@ function FirstResponderButton({
   onClick: () => void;
 }) {
   return (
-    <div className="flex min-w-[220px] flex-col gap-1">
+    <div className="flex w-full flex-col gap-1">
       <button
         type="button"
         onClick={onClick}
@@ -1476,10 +1497,8 @@ export default function App() {
       {profile && (
         <div className="flex-none rounded-md border border-neutral-200 bg-white px-3 py-2 text-sm">
           <div className="font-medium text-neutral-900">{profile.geocode.matchedName}</div>
-          {!profile.geocode.source.startsWith('NRCan') && (
-            <p className="mt-0.5 text-[11px] text-neutral-400">
-              Located via {profile.geocode.source} — the primary geocoder had no result for this address.
-            </p>
+          {locationPrecisionNote(profile.geocode) && (
+            <p className="mt-0.5 text-[11px] text-neutral-400">{locationPrecisionNote(profile.geocode)}</p>
           )}
 
           <div className="mt-2 flex flex-wrap gap-2">
@@ -1503,8 +1522,8 @@ export default function App() {
           <>
             <div className="flex-none grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="rounded-md border border-neutral-200 bg-white px-3 py-2">
-                <p className="mb-2 text-xs font-medium text-neutral-500">Emergency response distance</p>
-                <div className="flex flex-wrap gap-4">
+                <p className="mb-2 text-xs font-medium text-neutral-500">Emergency Response Distance</p>
+                <div className="flex flex-col items-start gap-2">
                   {FIRST_RESPONDER_TYPES.map((type) => (
                     <FirstResponderButton
                       key={type}

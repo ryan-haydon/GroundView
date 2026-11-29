@@ -236,6 +236,11 @@ const CRIME_OVERLAY_LAYERS = [
 // there can be a few dozen of these within a single search's radius, and a
 // GeoJSON circle layer (same pattern as the crime overlay above) renders
 // that far more cheaply than that many individual Marker DOM elements.
+// Shared by all three amenity dot layers. Measured in screen pixels, not map
+// units, so zooming never makes the click target bigger — 6px was fiddly to
+// hit with a mouse, 7px with the white outline is comfortable.
+const DOT_RADIUS = 7;
+
 const SCHOOLS_SOURCE = 'schools';
 const SCHOOLS_LAYER = 'schools-circle';
 
@@ -688,7 +693,10 @@ export function RiskMap({
 
     const applyLayers = () => {
       const { lat, lng } = profile.geocode;
-      map.flyTo({ center: [lng, lat], zoom: 15 });
+      // MapLibre's default flyTo duration scales with distance and takes
+      // several seconds from the province-wide start view — long enough that a
+      // first search reads as "nothing happened" for a moment.
+      map.flyTo({ center: [lng, lat], zoom: 15, duration: 1800 });
 
       markerRef.current?.remove();
       markerRef.current = new maplibregl.Marker({ color: '#2F6E6B' })
@@ -753,7 +761,7 @@ export function RiskMap({
         type: 'circle',
         source: SCHOOLS_SOURCE,
         paint: {
-          'circle-radius': 6,
+          'circle-radius': DOT_RADIUS,
           'circle-color': SCHOOLS_COLOR,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
@@ -781,7 +789,7 @@ export function RiskMap({
         type: 'circle',
         source: LIQUOR_STORES_SOURCE,
         paint: {
-          'circle-radius': 6,
+          'circle-radius': DOT_RADIUS,
           'circle-color': LIQUOR_STORE_COLOR,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
@@ -949,7 +957,7 @@ export function RiskMap({
         type: 'circle',
         source: CHILDCARE_SOURCE,
         paint: {
-          'circle-radius': 6,
+          'circle-radius': DOT_RADIUS,
           'circle-color': CHILDCARE_COLOR,
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
