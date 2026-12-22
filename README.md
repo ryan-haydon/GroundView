@@ -184,6 +184,10 @@ Open http://localhost:5173, pick a role, and click one of the **example-address 
 
 Two things worth knowing if something looks empty. First, several upstream services are shared public ones (OpenStreetMap tiles, Photon, the Overpass mirrors behind walkability, OSRM routing) — fine for a demo, occasionally slow or briefly down; the app degrades to an honest "N/A" with the reason rather than failing the page. Second, some layers are intentionally Vancouver-only (building permits, assessed value also covers Victoria and Surrey) because those are per-municipality open datasets — see the data-sources table for exactly what covers where.
 
+### Deploying it
+
+`npm run build` compiles the backend and the frontend; `npm --prefix backend start` then serves the API and the built app from one port (`PORT`, default 4000), so it is a single deployable. The repo includes a [`render.yaml`](render.yaml) Blueprint for Render's free tier: connect the repo in Render, choose **New → Blueprint**, and deploy. The free tier sleeps when idle, so the first request after a quiet period can take 30 to 60 seconds. The API applies a per-IP rate limit (240 requests a minute) so a public copy can't be used to hammer the upstream data services.
+
 ## Testing
 
 ```bash

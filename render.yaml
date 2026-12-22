@@ -1,0 +1,12 @@
+# Render Blueprint: one web service serves the API and the built frontend.
+services:
+  - type: web
+    name: groundview
+    runtime: node
+    plan: free
+    buildCommand: npm run install:all -- --include=dev && npm run build
+    startCommand: npm --prefix backend start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
